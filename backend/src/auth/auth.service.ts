@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   UnauthorizedException,
@@ -9,7 +10,10 @@ import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
-import { UserRole } from '../users/schemas/user.schema.js';
+import {
+  UserRole,
+  UserStatus,
+} from '../users/schemas/user.schema.js';
 
 @Injectable()
 export class AuthService {
@@ -58,6 +62,13 @@ export class AuthService {
 
     if (!passwordMatches) {
       throw new UnauthorizedException('Invalid email or password');
+    }
+
+    // Prevent suspended accounts from logging in.
+    if (user.status === UserStatus.SUSPENDED) {
+      throw new UnauthorizedException(
+        'Your account has been suspended. Please contact the administrator.',
+      );
     }
 
     const payload = {

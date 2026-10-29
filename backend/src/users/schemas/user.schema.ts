@@ -1,3 +1,4 @@
+
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
@@ -8,6 +9,11 @@ export enum UserRole {
   AIRLINE_MODERATOR = 'airline_moderator',
   HOTEL_MODERATOR = 'hotel_moderator',
   ADMIN = 'admin',
+}
+
+export enum UserStatus {
+  ACTIVE = 'active',
+  SUSPENDED = 'suspended',
 }
 
 @Schema({ timestamps: true })
@@ -38,6 +44,13 @@ export class User {
     default: UserRole.TOURIST,
   })
   role: UserRole;
+
+  @Prop({
+    required: true,
+    enum: UserStatus,
+    default: UserStatus.ACTIVE,
+  })
+  status: UserStatus;
 
   @Prop({
     type: Types.ObjectId,
