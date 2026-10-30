@@ -1,0 +1,724 @@
+
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  NotImplementedException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+
+import {
+  Flight,
+  FlightDocument,
+  FlightStatus,
+} from './schemas/flight.schema.js';
+
+import {
+  SearchFlightsDto,
+  FlightSortBy,
+  SortOrder,
+} from './dto/search-flights.dto.js';
+
+import { CreateFlightDto } from './dto/create-flight.dto.js';
+import { UpdateFlightDto } from './dto/update-flight.dto.js';
+import { CreateFlightCabinDto } from './dto/create-flight-cabin.dto.js';
+import { UpdateFlightCabinDto } from './dto/update-flight-cabin.dto.js';
+import { AirlinesService } from '../airlines/airlines.service.js';
+import { AirportsService } from '../airports/airports.service.js';
+import { UsersService } from '../users/users.service.js';
+
+@Injectable()
+export class FlightsService {
+  constructor(
+    @InjectModel(Flight.name)
+    private readonly flightModel: Model<FlightDocument>,
+    private readonly airlinesService: AirlinesService,
+    private readonly airportsService: AirportsService,
+    private readonly usersService: UsersService,
+  ) {}
+
+  async create(
+    dto: CreateFlightDto,
+    actorId: string,
+  ): Promise<FlightDocument> {
+    if (!Types.ObjectId.isValid(actorId)) {
+      throw new ForbiddenException('Invalid user');
+    }
+
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== dto.airlineId
+    ) {
+      throw new ForbiddenException(
+        'You can only create flights for your assigned airline',
+      );
+    }
+
+    await this.airlinesService.findById(dto.airlineId);
+
+    const origin = await this.airportsService.findById(
+      dto.originAirportId,
+    );
+
+    const destination = await this.airportsService.findById(
+      dto.destinationAirportId,
+    );
+
+    if (String(origin._id) === String(destination._id)) {
+      throw new BadRequestException(
+        'Origin and destination airports must be different',
+      );
+    }
+
+    const departure = new Date(dto.departureTime);
+    const arrival = new Date(dto.arrivalTime);
+
+    if (
+      Number.isNaN(departure.getTime()) ||
+      Number.isNaN(arrival.getTime()) ||
+      arrival <= departure
+    ) {
+      throw new BadRequestException(
+        'Arrival time must be after departure time',
+      );
+    }
+
+    for (const cabin of dto.cabins) {
+      if (cabin.capacity <= 0 || cabin.price < 0) {
+        throw new BadRequestException(
+          `Invalid capacity or price for ${cabin.class} cabin`,
+        );
+      }
+    }
+
+    const classes = dto.cabins.map((cabin) => cabin.class);
+
+    if (new Set(classes).size !== classes.length) {
+      throw new BadRequestException(
+        'Each cabin class can only be added once',
+      );
+    }
+
+    return this.flightModel.create({
+      ...dto,
+      airlineId: new Types.ObjectId(dto.airlineId),
+      originAirportId: new Types.ObjectId(
+        dto.originAirportId,
+      ),
+      destinationAirportId: new Types.ObjectId(
+        dto.destinationAirportId,
+      ),
+      departureTime: departure,
+      arrivalTime: arrival,
+      cabins: dto.cabins.map((cabin) => ({
+        ...cabin,
+        availableSeats: cabin.capacity,
+        heldSeats: 0,
+      })),
+    });
+  }
+
+  async findById(id: string): Promise<FlightDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    const flight = await this.flightModel
+      .findById(id)
+      .populate('airlineId')
+      .populate('originAirportId')
+      .populate('destinationAirportId')
+      .exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    return flight;
+  }
+
+  async update(
+    id: string,
+    dto: UpdateFlightDto,
+    actorId: string,
+  ): Promise<FlightDocument> {
+    if (
+      !Types.ObjectId.isValid(id) ||
+      !Types.ObjectId.isValid(actorId)
+    ) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    const flight = await this.flightModel.findById(id).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    // Verify that the moderator owns this flight's airline.
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only update flights for your assigned airline',
+      );
+    }
+
+    // Use existing airport IDs when they are not being changed.
+    const originId = dto.originAirportId
+      ? dto.originAirportId
+      : String(flight.originAirportId);
+
+    const destinationId = dto.destinationAirportId
+      ? dto.destinationAirportId
+      : String(flight.destinationAirportId);
+
+    // Validate the resulting route.
+    const origin = await this.airportsService.findById(originId);
+    const destination = await this.airportsService.findById(
+      destinationId,
+    );
+
+    if (String(origin._id) === String(destination._id)) {
+      throw new BadRequestException(
+        'Origin and destination airports must be different',
+      );
+    }
+
+    // Validate the resulting departure and arrival times.
+    const departure = dto.departureTime
+      ? new Date(dto.departureTime)
+      : new Date(flight.departureTime);
+
+    const arrival = dto.arrivalTime
+      ? new Date(dto.arrivalTime)
+      : new Date(flight.arrivalTime);
+
+    if (
+      Number.isNaN(departure.getTime()) ||
+      Number.isNaN(arrival.getTime()) ||
+      arrival <= departure
+    ) {
+      throw new BadRequestException(
+        'Arrival time must be after departure time',
+      );
+    }
+
+    // Apply only the supplied changes.
+    if (dto.originAirportId) {
+      flight.originAirportId = new Types.ObjectId(
+        dto.originAirportId,
+      );
+    }
+
+    if (dto.destinationAirportId) {
+      flight.destinationAirportId = new Types.ObjectId(
+        dto.destinationAirportId,
+      );
+    }
+
+    if (dto.departureTime) {
+      flight.departureTime = departure;
+    }
+
+    if (dto.arrivalTime) {
+      flight.arrivalTime = arrival;
+    }
+
+    return flight.save();
+  }
+
+  async search(dto: SearchFlightsDto) {
+    if (
+      (dto.originAirportId && !dto.destinationAirportId) ||
+      (!dto.originAirportId && dto.destinationAirportId)
+    ) {
+      throw new BadRequestException(
+        'Both origin and destination airports must be provided',
+      );
+    }
+
+    if (
+      dto.originAirportId &&
+      dto.originAirportId === dto.destinationAirportId
+    ) {
+      throw new BadRequestException(
+        'Origin and destination airports must be different',
+      );
+    }
+
+    if (dto.returnDate && !dto.departureDate) {
+      throw new BadRequestException(
+        'Departure date is required for a round-trip search',
+      );
+    }
+
+    if (
+      dto.departureDate &&
+      dto.returnDate &&
+      new Date(dto.returnDate) < new Date(dto.departureDate)
+    ) {
+      throw new BadRequestException(
+        'Return date cannot be before departure date',
+      );
+    }
+
+    if (
+      dto.minPrice !== undefined &&
+      dto.maxPrice !== undefined &&
+      dto.minPrice > dto.maxPrice
+    ) {
+      throw new BadRequestException(
+        'Minimum price cannot exceed maximum price',
+      );
+    }
+
+    const passengerCount =
+      (dto.adults ?? 1) +
+      (dto.children ?? 0) +
+      (dto.infants ?? 0);
+
+    const searchLeg = async (
+      originAirportId?: string,
+      destinationAirportId?: string,
+      date?: string,
+    ) => {
+      const filter: Record<string, any> = {
+        status: FlightStatus.SCHEDULED,
+      };
+
+      if (originAirportId) {
+        filter.originAirportId = new Types.ObjectId(originAirportId);
+      }
+
+      if (destinationAirportId) {
+        filter.destinationAirportId =
+          new Types.ObjectId(destinationAirportId);
+      }
+
+      if (date) {
+        const start = new Date(`${date}T00:00:00.000Z`);
+        const end = new Date(start);
+        end.setUTCDate(end.getUTCDate() + 1);
+
+        filter.departureTime = {
+          $gte: start,
+          $lt: end,
+        };
+      }
+
+      const flights = await this.flightModel
+        .find(filter)
+        .populate('airlineId')
+        .populate('originAirportId')
+        .populate('destinationAirportId')
+        .exec();
+
+      const matchingFlights = flights
+        .map((flight) => {
+          const matchingCabins = flight.cabins.filter((cabin) => {
+            if (dto.cabinClass && cabin.class !== dto.cabinClass) {
+              return false;
+            }
+
+            if (cabin.availableSeats < passengerCount) {
+              return false;
+            }
+
+            if (
+              dto.minPrice !== undefined &&
+              cabin.price < dto.minPrice
+            ) {
+              return false;
+            }
+
+            if (
+              dto.maxPrice !== undefined &&
+              cabin.price > dto.maxPrice
+            ) {
+              return false;
+            }
+
+            return true;
+          });
+
+          if (matchingCabins.length === 0) {
+            return null;
+          }
+
+          return {
+            ...flight.toObject(),
+            cabins: matchingCabins,
+            lowestPrice: Math.min(
+              ...matchingCabins.map((cabin) => cabin.price),
+            ),
+          };
+        })
+        .filter((flight) => flight !== null);
+
+      matchingFlights.sort((a, b) => {
+        let comparison = 0;
+
+        switch (dto.sortBy ?? FlightSortBy.PRICE) {
+          case FlightSortBy.DEPARTURE:
+            comparison =
+              new Date(a.departureTime).getTime() -
+              new Date(b.departureTime).getTime();
+            break;
+
+          case FlightSortBy.ARRIVAL:
+            comparison =
+              new Date(a.arrivalTime).getTime() -
+              new Date(b.arrivalTime).getTime();
+            break;
+
+          case FlightSortBy.PRICE:
+          default:
+            comparison = a.lowestPrice - b.lowestPrice;
+            break;
+        }
+
+        return (dto.sortOrder ?? SortOrder.ASC) === SortOrder.DESC
+          ? -comparison
+          : comparison;
+      });
+
+      const page = dto.page ?? 1;
+      const limit = dto.limit ?? 10;
+      const total = matchingFlights.length;
+      const startIndex = (page - 1) * limit;
+
+      return {
+        data: matchingFlights.slice(startIndex, startIndex + limit),
+        pagination: {
+          total,
+          page,
+          limit,
+          totalPages: Math.ceil(total / limit),
+        },
+      };
+    };
+
+    const outbound = await searchLeg(
+      dto.originAirportId,
+      dto.destinationAirportId,
+      dto.departureDate,
+    );
+
+    if (!dto.returnDate) {
+      return {
+        tripType: 'one-way',
+        outbound,
+      };
+    }
+
+    const inbound = await searchLeg(
+      dto.destinationAirportId,
+      dto.originAirportId,
+      dto.returnDate,
+    );
+
+    return {
+      tripType: 'round-trip',
+      outbound,
+      inbound,
+    };
+  }
+
+  async addCabin(
+    flightId: string,
+    dto: CreateFlightCabinDto,
+    actorId: string,
+  ): Promise<FlightDocument> {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Types.ObjectId.isValid(actorId)
+    ) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    const flight = await this.flightModel.findById(flightId).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only manage cabins for your assigned airline',
+      );
+    }
+
+    if (flight.status === FlightStatus.CANCELLED) {
+      throw new BadRequestException(
+        'Cannot add cabins to a cancelled flight',
+      );
+    }
+
+    if (dto.capacity <= 0 || dto.price < 0) {
+      throw new BadRequestException('Invalid cabin capacity or price');
+    }
+
+    const existingCabin = flight.cabins.find(
+      (cabin) => cabin.class === dto.class,
+    );
+
+    if (existingCabin) {
+      throw new BadRequestException(
+        'This cabin class already exists for this flight',
+      );
+    }
+
+    flight.cabins.push({
+      ...dto,
+      availableSeats: dto.capacity,
+      heldSeats: 0,
+      currency: dto.currency ?? 'USD',
+    } as any);
+
+    return flight.save();
+  }
+
+  async updateCabin(
+    flightId: string,
+    cabinId: string,
+    dto: UpdateFlightCabinDto,
+    actorId: string,
+  ): Promise<FlightDocument> {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Types.ObjectId.isValid(cabinId) ||
+      !Types.ObjectId.isValid(actorId)
+    ) {
+      throw new NotFoundException('Flight or cabin not found');
+    }
+
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    const flight = await this.flightModel.findById(flightId).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only manage cabins for your assigned airline',
+      );
+    }
+
+    if (flight.status === FlightStatus.CANCELLED) {
+      throw new BadRequestException(
+        'Cannot update cabins of a cancelled flight',
+      );
+    }
+
+    const cabin = flight.cabins.find(
+      (item) => String((item as any)._id) === cabinId,
+    );
+
+    if (!cabin) {
+      throw new NotFoundException('Cabin not found');
+    }
+
+    if (
+      dto.class &&
+      flight.cabins.some(
+        (item) => item !== cabin && item.class === dto.class,
+      )
+    ) {
+      throw new BadRequestException(
+        'This cabin class already exists for this flight',
+      );
+    }
+
+    const newCapacity = dto.capacity ?? cabin.capacity;
+    const newPrice = dto.price ?? cabin.price;
+
+    if (newCapacity <= 0 || newPrice < 0) {
+      throw new BadRequestException('Invalid cabin capacity or price');
+    }
+
+    // Preserve sold and held seats when capacity changes.
+    const soldSeats =
+      cabin.capacity - cabin.availableSeats - cabin.heldSeats;
+
+    if (newCapacity < soldSeats + cabin.heldSeats) {
+      throw new BadRequestException(
+        'Capacity cannot be lower than the number of sold and held seats',
+      );
+    }
+
+    cabin.capacity = newCapacity;
+    cabin.availableSeats =
+      newCapacity - soldSeats - cabin.heldSeats;
+    cabin.price = newPrice;
+
+    if (dto.class !== undefined) {
+      cabin.class = dto.class;
+    }
+
+    if (dto.currency !== undefined) {
+      cabin.currency = dto.currency;
+    }
+
+    return flight.save();
+  }
+
+  async cancel(
+    id: string,
+    actorId: string,
+  ): Promise<FlightDocument> {
+    // Validate IDs.
+    if (
+      !Types.ObjectId.isValid(id) ||
+      !Types.ObjectId.isValid(actorId)
+    ) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    // Find the moderator.
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    // Find the flight.
+    const flight = await this.flightModel.findById(id).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    // Verify that the moderator owns this flight's airline.
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only cancel flights for your assigned airline',
+      );
+    }
+
+    // Prevent cancelling an already cancelled flight.
+    if (flight.status === FlightStatus.CANCELLED) {
+      throw new BadRequestException(
+        'This flight is already cancelled',
+      );
+    }
+
+    // Cancel the flight.
+    flight.status = FlightStatus.CANCELLED;
+
+    return flight.save();
+  }
+
+async getBookingsForFlight(
+  flightId: string,
+  actorId: string,
+) {
+  if (
+    !Types.ObjectId.isValid(flightId) ||
+    !Types.ObjectId.isValid(actorId)
+  ) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  const user = await this.usersService.findById(actorId);
+
+  if (!user) {
+    throw new ForbiddenException('User not found');
+  }
+
+  const flight = await this.flightModel.findById(flightId).exec();
+
+  if (!flight) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  if (
+    !user.assignedAirline ||
+    String(user.assignedAirline) !== String(flight.airlineId)
+  ) {
+    throw new ForbiddenException(
+      'You can only view bookings for your assigned airline',
+    );
+  }
+
+  // TODO: Integrate Member 4's Booking service here.
+  throw new NotImplementedException(
+    'Flight booking retrieval is pending integration with the Booking module',
+  );
+}
+
+async exportPassengersCsv(
+  flightId: string,
+  actorId: string,
+) {
+  if (
+    !Types.ObjectId.isValid(flightId) ||
+    !Types.ObjectId.isValid(actorId)
+  ) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  const user = await this.usersService.findById(actorId);
+
+  if (!user) {
+    throw new ForbiddenException('User not found');
+  }
+
+  const flight = await this.flightModel.findById(flightId).exec();
+
+  if (!flight) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  if (
+    !user.assignedAirline ||
+    String(user.assignedAirline) !== String(flight.airlineId)
+  ) {
+    throw new ForbiddenException(
+      'You can only export passengers for your assigned airline',
+    );
+  }
+
+  // TODO: Retrieve passengers from Member 4's Booking service.
+  throw new NotImplementedException(
+    'Passenger CSV export is pending integration with the Booking module',
+  );
+}
+
+}
