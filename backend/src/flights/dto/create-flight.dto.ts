@@ -1,4 +1,3 @@
-
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
@@ -8,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Min,
   ValidateNested,
   ArrayMinSize,
@@ -49,12 +49,30 @@ export class CreateFlightDto {
   @IsMongoId()
   destinationAirportId: string;
 
-  @ApiProperty({ example: '2026-12-15T10:00:00.000Z' })
-  @IsDateString()
+  @ApiProperty({
+    example: '2026-12-15T10:00:00.000Z',
+    description: 'Departure date and time with an explicit timezone',
+  })
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i,
+    {
+      message: 'departureTime must include a timezone (Z or ±HH:MM)',
+    },
+  )
   departureTime: string;
 
-  @ApiProperty({ example: '2026-12-15T14:00:00.000Z' })
-  @IsDateString()
+  @ApiProperty({
+    example: '2026-12-15T14:00:00.000Z',
+    description: 'Arrival date and time with an explicit timezone',
+  })
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i,
+    {
+      message: 'arrivalTime must include a timezone (Z or ±HH:MM)',
+    },
+  )
   arrivalTime: string;
 
   @ApiProperty({ type: [CreateFlightCabinDto] })

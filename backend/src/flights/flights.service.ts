@@ -29,6 +29,30 @@ import { AirlinesService } from '../airlines/airlines.service.js';
 import { AirportsService } from '../airports/airports.service.js';
 import { UsersService } from '../users/users.service.js';
 
+function getLocalCalendarDate(date: Date, timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const values: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') {
+        values[part.type] = part.value;
+      }
+    }
+
+    return `${values.year}-${values.month}-${values.day}`;
+  } catch {
+    throw new BadRequestException(
+      `Invalid airport timezone: ${timeZone}`,
+    );
+  }
+}
+
 @Injectable()
 export class FlightsService {
   constructor(
@@ -271,7 +295,7 @@ export class FlightsService {
     if (
       dto.departureDate &&
       dto.returnDate &&
-      new Date(dto.returnDate) < new Date(dto.departureDate)
+      dto.returnDate < dto.departureDate
     ) {
       throw new BadRequestException(
         'Return date cannot be before departure date',
@@ -311,17 +335,6 @@ export class FlightsService {
           new Types.ObjectId(destinationAirportId);
       }
 
-      if (date) {
-        const start = new Date(`${date}T00:00:00.000Z`);
-        const end = new Date(start);
-        end.setUTCDate(end.getUTCDate() + 1);
-
-        filter.departureTime = {
-          $gte: start,
-          $lt: end,
-        };
-      }
-
       const flights = await this.flightModel
         .find(filter)
         .populate('airlineId')
@@ -329,7 +342,30 @@ export class FlightsService {
         .populate('destinationAirportId')
         .exec();
 
-      const matchingFlights = flights
+      // A search date is a calendar date in each flight's origin
+      // airport timezone, not a UTC calendar date.
+      const dateFilteredFlights = date
+        ? flights.filter((flight) => {
+            const originAirport = flight.originAirportId as unknown as {
+              timeZone?: string;
+            };
+
+            if (!originAirport?.timeZone) {
+              throw new BadRequestException(
+                'Origin airport timezone is unavailable',
+              );
+            }
+
+            return (
+              getLocalCalendarDate(
+                new Date(flight.departureTime),
+                originAirport.timeZone,
+              ) === date
+            );
+          })
+        : flights;
+
+      const matchingFlights = dateFilteredFlights
         .map((flight) => {
           const matchingCabins = flight.cabins.filter((cabin) => {
             if (dto.cabinClass && cabin.class !== dto.cabinClass) {
