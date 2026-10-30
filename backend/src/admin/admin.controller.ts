@@ -8,7 +8,9 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
+
 import { AdminService } from './admin.service.js';
 import {
   UserRole,
@@ -22,9 +24,11 @@ interface AuthenticatedRequest extends Request {
   user: {
     sub?: string;
     id?: string;
+    role?: string;
   };
 }
 
+@ApiTags('Admin')
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
@@ -32,11 +36,33 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Get('accounts')
+  @ApiOperation({ summary: 'Get all user accounts (admin only)' })
+  @ApiResponse({ status: 200, description: 'Accounts retrieved successfully' })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   getAccounts() {
     return this.adminService.getAccounts();
   }
 
   @Patch('accounts/:id/status')
+  @ApiOperation({ summary: 'Suspend or reactivate a user account (admin only)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: [UserStatus.ACTIVE, UserStatus.SUSPENDED],
+          example: UserStatus.SUSPENDED,
+        },
+      },
+      required: ['status'],
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Account status updated successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid account ID or status' })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   changeAccountStatus(
     @Req() req: AuthenticatedRequest,
     @Param('id') userId: string,
