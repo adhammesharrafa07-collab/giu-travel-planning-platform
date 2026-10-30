@@ -8,10 +8,16 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 
 import { AdminService } from './admin.service.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import {
   UserRole,
   UserStatus,
@@ -33,19 +39,39 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
 
   @Get('accounts')
   @ApiOperation({ summary: 'Get all user accounts (admin only)' })
-  @ApiResponse({ status: 200, description: 'Accounts retrieved successfully' })
+  @ApiResponse({
+    status: 200,
+    description: 'Accounts retrieved successfully',
+  })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   getAccounts() {
     return this.adminService.getAccounts();
   }
 
+  @Get('audit-logs')
+  @ApiOperation({ summary: 'Get all audit logs (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Audit logs retrieved successfully',
+  })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  getAuditLogs() {
+    return this.auditLogsService.findAll();
+  }
+
   @Patch('accounts/:id/status')
-  @ApiOperation({ summary: 'Suspend or reactivate a user account (admin only)' })
+  @ApiOperation({
+    summary: 'Suspend or reactivate a user account (admin only)',
+  })
   @ApiBody({
     schema: {
       type: 'object',
@@ -59,8 +85,14 @@ export class AdminController {
       required: ['status'],
     },
   })
-  @ApiResponse({ status: 200, description: 'Account status updated successfully' })
-  @ApiResponse({ status: 400, description: 'Invalid account ID or status' })
+  @ApiResponse({
+    status: 200,
+    description: 'Account status updated successfully',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid account ID or status',
+  })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   changeAccountStatus(

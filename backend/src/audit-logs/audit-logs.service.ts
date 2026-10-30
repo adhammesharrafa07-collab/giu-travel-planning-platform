@@ -1,7 +1,10 @@
 
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+
 import {
   AuditLog,
   AuditLogDocument,
@@ -30,5 +33,12 @@ export class AuditLogsService {
     });
 
     return auditLog.save();
+  }
+
+  async findAll(): Promise<AuditLogDocument[]> {
+    return this.auditLogModel
+      .find()
+      .sort({ createdAt: -1 })
+      .exec();
   }
 }
