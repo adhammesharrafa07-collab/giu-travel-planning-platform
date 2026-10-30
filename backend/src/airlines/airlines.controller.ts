@@ -22,6 +22,9 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { UserRole } from '../users/schemas/user.schema.js';
+import { Put } from '@nestjs/common';
+import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
+import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
 
 @ApiTags('Airlines')
 @Controller('airlines')
@@ -65,5 +68,49 @@ export class AirlinesController {
     );
 
     return this.airlinesService.update(id, dto);
+  }
+
+    @Put(':id/baggage-policy')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Update airline baggage policy' })
+  @ApiResponse({ status: 200, description: 'Baggage policy updated' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Airline not found' })
+  async updateBaggagePolicy(
+    @Param('id') id: string,
+    @Body() dto: UpdateBaggagePolicyDto,
+    @CurrentUser() user: { sub: string; role: string },
+  ) {
+    await this.airlinesService.assertCanManageAirline(
+      id,
+      user.sub,
+      user.role,
+    );
+
+    return this.airlinesService.updateBaggagePolicy(id, dto);
+  }
+
+  @Put(':id/cancellation-policy')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Update airline cancellation policy' })
+  @ApiResponse({ status: 200, description: 'Cancellation policy updated' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Airline not found' })
+  async updateCancellationPolicy(
+    @Param('id') id: string,
+    @Body() dto: UpdateCancellationPolicyDto,
+    @CurrentUser() user: { sub: string; role: string },
+  ) {
+    await this.airlinesService.assertCanManageAirline(
+      id,
+      user.sub,
+      user.role,
+    );
+
+    return this.airlinesService.updateCancellationPolicy(id, dto);
   }
 }

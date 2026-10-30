@@ -14,6 +14,8 @@ import {
 import { CreateAirlineDto } from './dto/create-airline.dto.js';
 import { UpdateAirlineDto } from './dto/update-airline.dto.js';
 import { UsersService } from '../users/users.service.js';
+import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
+import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
 
 @Injectable()
 export class AirlinesService {
@@ -102,4 +104,38 @@ export class AirlinesService {
     Object.assign(airline, dto);
     return airline.save();
   }
+
+  async updateBaggagePolicy(
+  id: string,
+  dto: UpdateBaggagePolicyDto,
+): Promise<AirlineDocument> {
+  const airline = await this.findById(id);
+
+  airline.baggagePolicy = {
+    carryOnAllowanceKg: dto.carryOnAllowanceKg,
+    checkedBaggageAllowanceKg: dto.checkedBaggageAllowanceKg,
+    extraBaggagePricePerKg: dto.extraBaggagePricePerKg,
+    currency: dto.currency?.toUpperCase() ?? 'USD',
+  };
+
+  return airline.save();
+}
+
+async updateCancellationPolicy(
+  id: string,
+  dto: UpdateCancellationPolicyDto,
+): Promise<AirlineDocument> {
+  const airline = await this.findById(id);
+
+  airline.cancellationPolicy = {
+    rules: dto.rules.map((rule) => ({
+      hoursBeforeDeparture: rule.hoursBeforeDeparture,
+      refundPercentage: rule.refundPercentage,
+    })),
+    refundPercentageAfterDeparture:
+      dto.refundPercentageAfterDeparture,
+  };
+
+  return airline.save();
+}
 }

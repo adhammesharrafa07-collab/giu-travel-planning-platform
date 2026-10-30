@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  NotImplementedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -643,4 +644,81 @@ export class FlightsService {
 
     return flight.save();
   }
+
+async getBookingsForFlight(
+  flightId: string,
+  actorId: string,
+) {
+  if (
+    !Types.ObjectId.isValid(flightId) ||
+    !Types.ObjectId.isValid(actorId)
+  ) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  const user = await this.usersService.findById(actorId);
+
+  if (!user) {
+    throw new ForbiddenException('User not found');
+  }
+
+  const flight = await this.flightModel.findById(flightId).exec();
+
+  if (!flight) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  if (
+    !user.assignedAirline ||
+    String(user.assignedAirline) !== String(flight.airlineId)
+  ) {
+    throw new ForbiddenException(
+      'You can only view bookings for your assigned airline',
+    );
+  }
+
+  // TODO: Integrate Member 4's Booking service here.
+  throw new NotImplementedException(
+    'Flight booking retrieval is pending integration with the Booking module',
+  );
+}
+
+async exportPassengersCsv(
+  flightId: string,
+  actorId: string,
+) {
+  if (
+    !Types.ObjectId.isValid(flightId) ||
+    !Types.ObjectId.isValid(actorId)
+  ) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  const user = await this.usersService.findById(actorId);
+
+  if (!user) {
+    throw new ForbiddenException('User not found');
+  }
+
+  const flight = await this.flightModel.findById(flightId).exec();
+
+  if (!flight) {
+    throw new NotFoundException('Flight not found');
+  }
+
+  if (
+    !user.assignedAirline ||
+    String(user.assignedAirline) !== String(flight.airlineId)
+  ) {
+    throw new ForbiddenException(
+      'You can only export passengers for your assigned airline',
+    );
+  }
+
+  // TODO: Retrieve passengers from Member 4's Booking service.
+  throw new NotImplementedException(
+    'Passenger CSV export is pending integration with the Booking module',
+  );
+}
+
 }

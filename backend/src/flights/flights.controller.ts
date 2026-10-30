@@ -55,6 +55,14 @@ export class FlightsController {
     return this.flightsService.create(dto, user.sub);
   }
 
+  @Get('search')
+  @ApiOperation({ summary: 'Search available flights' })
+  @ApiResponse({ status: 200, description: 'Flights retrieved successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid search parameters' })
+  async search(@Query() dto: SearchFlightsDto) {
+    return this.flightsService.search(dto);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get flight details by ID' })
   @ApiResponse({ status: 200, description: 'Flight retrieved successfully' })
@@ -79,14 +87,6 @@ export class FlightsController {
   ) {
     return this.flightsService.update(id, dto, user.sub);
   }
-
-  @Get('search')
-@ApiOperation({ summary: 'Search available flights' })
-@ApiResponse({ status: 200, description: 'Flights retrieved successfully' })
-@ApiResponse({ status: 400, description: 'Invalid search parameters' })
-async search(@Query() dto: SearchFlightsDto) {
-  return this.flightsService.search(dto);
-}
 
   @Post(':id/cabins')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -126,7 +126,7 @@ async search(@Query() dto: SearchFlightsDto) {
     );
   }
 
-    @Post(':id/cancel')
+  @Post(':id/cancel')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.AIRLINE_MODERATOR)
   @ApiCookieAuth('access_token')
@@ -152,5 +152,57 @@ async search(@Query() dto: SearchFlightsDto) {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.flightsService.cancel(id, user.sub);
+  }
+
+  @Get(':id/bookings')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Get bookings for a flight' })
+  @ApiResponse({
+    status: 501,
+    description: 'Booking module integration is pending',
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Not authorized to view these bookings',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Flight not found',
+  })
+  async getBookingsForFlight(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.flightsService.getBookingsForFlight(id, user.sub);
+  }
+
+  @Get(':id/passengers/export')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Export flight passengers as CSV' })
+  @ApiResponse({
+    status: 200,
+    description: 'Passenger CSV exported successfully',
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Not authorized to export these passengers',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Flight not found',
+  })
+  @ApiResponse({
+    status: 501,
+    description: 'Booking module integration is pending',
+  })
+  async exportPassengersCsv(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.flightsService.exportPassengersCsv(id, user.sub);
   }
 }
