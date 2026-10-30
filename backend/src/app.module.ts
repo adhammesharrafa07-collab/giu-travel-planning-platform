@@ -6,6 +6,8 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
+import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
+import { AdminModule } from './admin/admin.module.js';
 
 @Module({
   imports: [
@@ -36,6 +38,10 @@ import { UsersModule } from './users/users.module.js';
     AuthModule,
 
     UsersModule,
+
+    AuditLogsModule,
+
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [AppService],

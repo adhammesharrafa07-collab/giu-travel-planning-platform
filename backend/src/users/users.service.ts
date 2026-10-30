@@ -1,3 +1,4 @@
+
 import {
   ConflictException,
   Injectable,
@@ -5,7 +6,11 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { User, UserDocument } from './schemas/user.schema.js';
+import {
+  User,
+  UserDocument,
+  UserStatus,
+} from './schemas/user.schema.js';
 
 @Injectable()
 export class UsersService {
@@ -39,6 +44,26 @@ export class UsersService {
   }
 
   async findAll(): Promise<UserDocument[]> {
-    return this.userModel.find().exec();
+    return this.userModel.find().select('-password').exec();
+  }
+
+  async setStatus(
+    id: string,
+    status: UserStatus,
+  ): Promise<UserDocument> {
+    const user = await this.userModel
+      .findByIdAndUpdate(
+        id,
+        { status },
+        { new: true, runValidators: true },
+      )
+      .select('-password')
+      .exec();
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return user;
   }
 }
