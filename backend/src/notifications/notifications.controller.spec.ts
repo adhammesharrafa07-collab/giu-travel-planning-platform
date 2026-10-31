@@ -1,5 +1,8 @@
+
 import { Test, TestingModule } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { NotificationsController } from './notifications.controller.js';
+import { NotificationsService } from './notifications.service.js';
 
 describe('NotificationsController', () => {
   let controller: NotificationsController;
@@ -7,9 +10,26 @@ describe('NotificationsController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [NotificationsController],
+      providers: [
+        {
+          provide: NotificationsService,
+          useValue: {},
+        },
+        {
+          provide: JwtService,
+          useValue: {
+            verify: vi.fn(),
+            verifyAsync: vi.fn(),
+            sign: vi.fn(),
+            signAsync: vi.fn(),
+          },
+        },
+      ],
     }).compile();
 
-    controller = module.get<NotificationsController>(NotificationsController);
+    controller = module.get<NotificationsController>(
+      NotificationsController,
+    );
   });
 
   it('should be defined', () => {
