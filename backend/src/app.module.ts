@@ -3,8 +3,10 @@ import { JwtModule } from '@nestjs/jwt';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
+
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
@@ -14,6 +16,8 @@ import { FlightsModule } from './flights/flights.module.js';
 import { AirportsModule } from './airports/airports.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { PostsModule } from './posts/posts.module.js';
+import { CloudinaryModule } from './cloudinary/cloudinary.module.js';
 
 @Module({
   imports: [
@@ -58,17 +62,15 @@ import { ReportsModule } from './reports/reports.module.js';
 
     AuthModule,
     UsersModule,
-
     AuditLogsModule,
-
     AdminModule,
     AirlinesModule,
     FlightsModule,
     AirportsModule,
-
     NotificationsModule,
-
     ReportsModule,
+    PostsModule,
+    CloudinaryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
