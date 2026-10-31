@@ -1,3 +1,4 @@
+
 import { JwtModule } from '@nestjs/jwt';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -8,6 +9,9 @@ import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
 import { AdminModule } from './admin/admin.module.js';
+import { AirlinesModule } from './airlines/airlines.module.js';
+import { FlightsModule } from './flights/flights.module.js';
+import { AirportsModule } from './airports/airports.module.js';
 
 @Module({
   imports: [
@@ -32,16 +36,33 @@ import { AdminModule } from './admin/admin.module.js';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         uri: configService.getOrThrow<string>('MONGODB_URI'),
+        connectionFactory: (connection) => {
+          connection.on('connected', () => {
+            console.log('Successfully connected to MongoDB Atlas');
+          });
+
+          connection.on('error', (error: Error) => {
+            console.error('MongoDB connection error:', error.message);
+          });
+
+          connection.on('disconnected', () => {
+            console.log('MongoDB disconnected');
+          });
+
+          return connection;
+        },
       }),
     }),
 
     AuthModule,
-
     UsersModule,
 
     AuditLogsModule,
 
     AdminModule,
+    AirlinesModule,
+    FlightsModule,
+    AirportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
