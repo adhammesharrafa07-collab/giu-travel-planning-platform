@@ -88,3 +88,7 @@ export class Report {
 }
 
 export const ReportSchema = SchemaFactory.createForClass(Report);
+ReportSchema.index(
+  { reporterId: 1, targetType: 1, targetId: 1 },
+  { unique: true },
+);

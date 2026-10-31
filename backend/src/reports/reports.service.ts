@@ -3,6 +3,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -14,11 +15,17 @@ import {
 } from './schemas/report.schema.js';
 import { CreateReportDto } from './dto/create-report.dto.js';
 
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { NotificationType } from '../notifications/schemas/notification.schema.js';
+
 @Injectable()
 export class ReportsService {
   constructor(
     @InjectModel(Report.name)
     private readonly reportModel: Model<Report>,
+    private readonly auditLogsService: AuditLogsService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async create(
@@ -33,16 +40,47 @@ export class ReportsService {
       throw new BadRequestException('Invalid target ID');
     }
 
-    const report = new this.reportModel({
-      reporterId: new Types.ObjectId(reporterId),
-      reason: dto.reason as ReportReason,
-      description: dto.description.trim(),
-      targetType: dto.targetType.trim().toLowerCase(),
-      targetId: new Types.ObjectId(dto.targetId),
-      status: ReportStatus.PENDING,
-    });
+    const targetType = dto.targetType.trim().toLowerCase();
+    const targetId = new Types.ObjectId(dto.targetId);
 
-    return report.save();
+    const existingReport = await this.reportModel.findOne({
+      reporterId: new Types.ObjectId(reporterId),
+      targetType,
+      targetId,
+    }).exec();
+
+    if (existingReport) {
+      throw new ConflictException(
+        'You have already reported this content.',
+      );
+    }
+
+    try {
+      const report = new this.reportModel({
+        reporterId: new Types.ObjectId(reporterId),
+        reason: dto.reason as ReportReason,
+        description: dto.description.trim(),
+        targetType,
+        targetId,
+        status: ReportStatus.PENDING,
+      });
+
+      return await report.save();
+    } catch (error: unknown) {
+      // The unique database index also protects against simultaneous requests.
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 11000
+      ) {
+        throw new ConflictException(
+          'You have already reported this content.',
+        );
+      }
+
+      throw error;
+    }
   }
 
   async findAll(status?: ReportStatus): Promise<Report[]> {
@@ -87,8 +125,11 @@ export class ReportsService {
     }
 
     if (
-      ![ReportStatus.UNDER_REVIEW, ReportStatus.RESOLVED, ReportStatus.DISMISSED]
-        .includes(status)
+      ![
+        ReportStatus.UNDER_REVIEW,
+        ReportStatus.RESOLVED,
+        ReportStatus.DISMISSED,
+      ].includes(status)
     ) {
       throw new BadRequestException('Invalid review status');
     }
@@ -111,6 +152,29 @@ export class ReportsService {
     if (!report) {
       throw new NotFoundException('Report not found');
     }
+
+    await this.auditLogsService.log({
+      actorId: reviewerId,
+      action: 'REPORT_REVIEWED',
+      targetType: 'report',
+      targetId: report._id.toString(),
+      details: {
+        status,
+        reporterId: report.reporterId.toString(),
+        contentType: report.targetType,
+        contentId: report.targetId.toString(),
+      },
+    });
+
+    await this.notificationsService.notify(
+      report.reporterId.toString(),
+      NotificationType.MODERATION_RESULT,
+      `Your report has been reviewed. Status: ${status}.`,
+      {
+        reportId: report._id.toString(),
+        status,
+      },
+    );
 
     return report;
   }

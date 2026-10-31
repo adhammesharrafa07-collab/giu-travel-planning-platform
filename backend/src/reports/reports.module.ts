@@ -7,11 +7,16 @@ import { ReportsService } from './reports.service.js';
 import { Report, ReportSchema } from './schemas/report.schema.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 
+import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Report.name, schema: ReportSchema },
     ]),
+    AuditLogsModule,
+    NotificationsModule,
   ],
   controllers: [ReportsController],
   providers: [ReportsService, RolesGuard],

@@ -1,5 +1,6 @@
 
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -8,7 +9,6 @@ import {
   Post,
   Req,
   UseGuards,
-  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiBody,
@@ -20,10 +20,7 @@ import type { Request } from 'express';
 
 import { AdminService } from './admin.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
-import {
-  UserRole,
-  UserStatus,
-} from '../users/schemas/user.schema.js';
+import { UserRole } from '../users/schemas/user.schema.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -147,34 +144,18 @@ export class AdminController {
     return this.adminService.createModerator(adminId, body);
   }
 
-  @Patch('accounts/:id/status')
-  @ApiOperation({
-    summary: 'Suspend or reactivate a user account (admin only)',
-  })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        status: {
-          type: 'string',
-          enum: [UserStatus.ACTIVE, UserStatus.SUSPENDED],
-          example: UserStatus.SUSPENDED,
-        },
-      },
-      required: ['status'],
-    },
-  })
+  @Patch('accounts/:id/suspend')
+  @ApiOperation({ summary: 'Suspend a user account (admin only)' })
   @ApiResponse({
     status: 200,
-    description: 'Account status updated successfully',
+    description: 'Account suspended successfully',
   })
   @ApiResponse({ status: 400, description: 'Invalid account ID or status' })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  changeAccountStatus(
+  suspendAccount(
     @Req() req: AuthenticatedRequest,
     @Param('id') userId: string,
-    @Body('status') status: UserStatus,
   ) {
     const adminId = req.user.sub ?? req.user.id;
 
@@ -187,14 +168,40 @@ export class AdminController {
     return this.adminService.changeAccountStatus(
       adminId,
       userId,
-      status,
+      'SUSPENDED' as import('../users/schemas/user.schema.js').UserStatus,
     );
   }
 
-  @Patch('accounts/:id/password')
-  @ApiOperation({
-    summary: 'Reset a user password (admin only)',
+  @Patch('accounts/:id/reactivate')
+  @ApiOperation({ summary: 'Reactivate a user account (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Account reactivated successfully',
   })
+  @ApiResponse({ status: 400, description: 'Invalid account ID or status' })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  reactivateAccount(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') userId: string,
+  ) {
+    const adminId = req.user.sub ?? req.user.id;
+
+    if (!adminId) {
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
+    }
+
+    return this.adminService.changeAccountStatus(
+      adminId,
+      userId,
+      'ACTIVE' as import('../users/schemas/user.schema.js').UserStatus,
+    );
+  }
+
+  @Post('users/:id/reset-password')
+  @ApiOperation({ summary: 'Reset a user password (admin only)' })
   @ApiBody({
     schema: {
       type: 'object',
