@@ -66,4 +66,21 @@ export class UsersService {
 
     return user;
   }
+
+  async updatePassword(
+    id: string,
+    hashedPassword: string,
+  ): Promise<void> {
+    const user = await this.userModel
+      .findByIdAndUpdate(
+        id,
+        { password: hashedPassword },
+        { runValidators: true },
+      )
+      .exec();
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+  }
 }

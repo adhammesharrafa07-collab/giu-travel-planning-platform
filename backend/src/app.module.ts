@@ -12,6 +12,8 @@ import { AdminModule } from './admin/admin.module.js';
 import { AirlinesModule } from './airlines/airlines.module.js';
 import { FlightsModule } from './flights/flights.module.js';
 import { AirportsModule } from './airports/airports.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 
 @Module({
   imports: [
@@ -63,6 +65,10 @@ import { AirportsModule } from './airports/airports.module.js';
     AirlinesModule,
     FlightsModule,
     AirportsModule,
+
+    NotificationsModule,
+
+    ReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -1,0 +1,57 @@
+
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument, Types } from 'mongoose';
+
+export type NotificationDocument = HydratedDocument<Notification>;
+
+export enum NotificationType {
+  BOOKING_CONFIRMED = 'booking_confirmed',
+  BOOKING_CANCELLED = 'booking_cancelled',
+  REFUND_PROCESSED = 'refund_processed',
+  MODERATION_RESULT = 'moderation_result',
+  ACCOUNT_SUSPENDED = 'account_suspended',
+  ACCOUNT_REACTIVATED = 'account_reactivated',
+  GENERAL = 'general',
+}
+
+@Schema({ timestamps: true })
+export class Notification {
+  @Prop({
+    type: Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
+  userId: Types.ObjectId;
+
+  @Prop({
+    type: String,
+    enum: NotificationType,
+    default: NotificationType.GENERAL,
+    required: true,
+  })
+  type: NotificationType;
+
+  @Prop({
+    type: String,
+    required: true,
+    trim: true,
+  })
+  message: string;
+
+  @Prop({
+    type: Object,
+    default: {},
+  })
+  meta: Record<string, unknown>;
+
+  @Prop({
+    type: Boolean,
+    default: false,
+    index: true,
+  })
+  isRead: boolean;
+}
+
+export const NotificationSchema =
+  SchemaFactory.createForClass(Notification);

@@ -5,8 +5,10 @@ import {
   Get,
   Param,
   Patch,
+  Post,
   Req,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiBody,
@@ -32,6 +34,19 @@ interface AuthenticatedRequest extends Request {
     id?: string;
     role?: string;
   };
+}
+
+interface CreateModeratorBody {
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  assignedAirline?: string;
+  assignedHotel?: string;
+}
+
+interface ResetPasswordBody {
+  newPassword: string;
 }
 
 @ApiTags('Admin')
@@ -68,6 +83,70 @@ export class AdminController {
     return this.auditLogsService.findAll();
   }
 
+  @Post('moderators')
+  @ApiOperation({
+    summary: 'Create an airline or hotel moderator (admin only)',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['name', 'email', 'password', 'role'],
+      properties: {
+        name: {
+          type: 'string',
+          example: 'Test Moderator',
+        },
+        email: {
+          type: 'string',
+          example: 'moderator@example.com',
+        },
+        password: {
+          type: 'string',
+          example: 'TestModerator2026!',
+        },
+        role: {
+          type: 'string',
+          enum: [
+            UserRole.AIRLINE_MODERATOR,
+            UserRole.HOTEL_MODERATOR,
+          ],
+          example: UserRole.AIRLINE_MODERATOR,
+        },
+        assignedAirline: {
+          type: 'string',
+          description: 'MongoDB ObjectId of the assigned airline',
+          example: '507f1f77bcf86cd799439011',
+        },
+        assignedHotel: {
+          type: 'string',
+          description: 'MongoDB ObjectId of the assigned hotel',
+          example: '507f1f77bcf86cd799439012',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Moderator created successfully',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid moderator data' })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  async createModerator(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: CreateModeratorBody,
+  ) {
+    const adminId = req.user.sub ?? req.user.id;
+
+    if (!adminId) {
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
+    }
+
+    return this.adminService.createModerator(adminId, body);
+  }
+
   @Patch('accounts/:id/status')
   @ApiOperation({
     summary: 'Suspend or reactivate a user account (admin only)',
@@ -89,10 +168,7 @@ export class AdminController {
     status: 200,
     description: 'Account status updated successfully',
   })
-  @ApiResponse({
-    status: 400,
-    description: 'Invalid account ID or status',
-  })
+  @ApiResponse({ status: 400, description: 'Invalid account ID or status' })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   changeAccountStatus(
@@ -103,13 +179,62 @@ export class AdminController {
     const adminId = req.user.sub ?? req.user.id;
 
     if (!adminId) {
-      throw new Error('Admin ID is missing from the authenticated user');
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
     }
 
     return this.adminService.changeAccountStatus(
       adminId,
       userId,
       status,
+    );
+  }
+
+  @Patch('accounts/:id/password')
+  @ApiOperation({
+    summary: 'Reset a user password (admin only)',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['newPassword'],
+      properties: {
+        newPassword: {
+          type: 'string',
+          minLength: 8,
+          example: 'NewSecurePassword2026!',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Password reset successfully',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid account ID or password',
+  })
+  @ApiResponse({ status: 401, description: 'Authentication required' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  resetPassword(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') userId: string,
+    @Body() body: ResetPasswordBody,
+  ) {
+    const adminId = req.user.sub ?? req.user.id;
+
+    if (!adminId) {
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
+    }
+
+    return this.adminService.resetPassword(
+      adminId,
+      userId,
+      body?.newPassword,
     );
   }
 }
