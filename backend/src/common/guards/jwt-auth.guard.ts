@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
+import { UsersService } from '../../users/users.service.js';
+import { UserStatus } from '../../users/schemas/user.schema.js';
 
 export interface AuthenticatedUser {
   sub: string;
@@ -19,7 +21,10 @@ export interface AuthenticatedRequest extends Request {
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly usersService: UsersService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context
@@ -33,12 +38,25 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     try {
-      request.user = await this.jwtService.verifyAsync<AuthenticatedUser>(
-        token,
-      );
+      const payload =
+        await this.jwtService.verifyAsync<AuthenticatedUser>(token);
+
+      const user = await this.usersService.findById(payload.sub);
+
+      if (!user || user.status !== UserStatus.ACTIVE) {
+        throw new UnauthorizedException(
+          'Your account is inactive or suspended.',
+        );
+      }
+
+      request.user = payload;
 
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+
       throw new UnauthorizedException('Invalid or expired token');
     }
   }
