@@ -1,4 +1,3 @@
-
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 
@@ -15,10 +14,14 @@ import { Like, LikeSchema } from './schemas/like.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 
 import { CloudinaryModule } from '../cloudinary/cloudinary.module.js';
+import { UsersModule } from '../users/users.module.js';
+import { AuthModule } from '../auth/auth.module.js';
 
 @Module({
   imports: [
     CloudinaryModule,
+    UsersModule,
+    AuthModule,
     MongooseModule.forFeature([
       { name: Post.name, schema: PostSchema },
       { name: Comment.name, schema: CommentSchema },

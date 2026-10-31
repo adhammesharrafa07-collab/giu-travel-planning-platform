@@ -1,4 +1,3 @@
-
 import {
   Injectable,
   UnauthorizedException,
@@ -10,6 +9,7 @@ import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { ChangePasswordDto } from './dto/change-password.dto.js';
 import {
   UserRole,
   UserStatus,
@@ -90,5 +90,48 @@ export class AuthService {
         assignedHotel: user.assignedHotel ?? null,
       },
     };
+  }
+
+  async changePassword(
+    userId: string,
+    changePasswordDto: ChangePasswordDto,
+  ): Promise<{ message: string }> {
+    const userProfile = await this.usersService.findById(userId);
+
+    if (!userProfile) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const user = await this.usersService.findByEmail(userProfile.email);
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const currentPasswordMatches = await bcrypt.compare(
+      changePasswordDto.currentPassword,
+      user.password,
+    );
+
+    if (!currentPasswordMatches) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+
+    if (
+      changePasswordDto.currentPassword === changePasswordDto.newPassword
+    ) {
+      throw new ConflictException(
+        'New password must be different from the current password',
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(
+      changePasswordDto.newPassword,
+      12,
+    );
+
+    await this.usersService.updatePassword(userId, hashedPassword);
+
+    return { message: 'Password changed successfully' };
   }
 }
