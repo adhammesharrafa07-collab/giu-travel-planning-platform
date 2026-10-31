@@ -7,6 +7,8 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
+import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
+import { AdminModule } from './admin/admin.module.js';
 import { AirlinesModule } from './airlines/airlines.module.js';
 import { FlightsModule } from './flights/flights.module.js';
 import { AirportsModule } from './airports/airports.module.js';
@@ -54,6 +56,10 @@ import { AirportsModule } from './airports/airports.module.js';
 
     AuthModule,
     UsersModule,
+
+    AuditLogsModule,
+
+    AdminModule,
     AirlinesModule,
     FlightsModule,
     AirportsModule,
