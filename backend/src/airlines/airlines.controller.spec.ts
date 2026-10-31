@@ -1,5 +1,8 @@
+
 import { Test, TestingModule } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { AirlinesController } from './airlines.controller.js';
+import { AirlinesService } from './airlines.service.js';
 
 describe('AirlinesController', () => {
   let controller: AirlinesController;
@@ -7,6 +10,21 @@ describe('AirlinesController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AirlinesController],
+      providers: [
+        {
+          provide: AirlinesService,
+          useValue: {},
+        },
+        {
+          provide: JwtService,
+          useValue: {
+            verify: vi.fn(),
+            verifyAsync: vi.fn(),
+            sign: vi.fn(),
+            signAsync: vi.fn(),
+          },
+        },
+      ],
     }).compile();
 
     controller = module.get<AirlinesController>(AirlinesController);
