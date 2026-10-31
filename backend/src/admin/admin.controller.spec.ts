@@ -1,5 +1,9 @@
+
 import { Test, TestingModule } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { AdminController } from './admin.controller.js';
+import { AdminService } from './admin.service.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 
 describe('AdminController', () => {
   let controller: AdminController;
@@ -7,6 +11,25 @@ describe('AdminController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AdminController],
+      providers: [
+        {
+          provide: AdminService,
+          useValue: {},
+        },
+        {
+          provide: AuditLogsService,
+          useValue: {},
+        },
+        {
+          provide: JwtService,
+          useValue: {
+            sign: vi.fn(),
+            signAsync: vi.fn(),
+            verify: vi.fn(),
+            verifyAsync: vi.fn(),
+          },
+        },
+      ],
     }).compile();
 
     controller = module.get<AdminController>(AdminController);

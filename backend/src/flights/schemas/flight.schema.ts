@@ -17,7 +17,11 @@ export enum CabinClass {
 
 @Schema()
 export class FlightCabin {
-  @Prop({ required: true, enum: CabinClass })
+  @Prop({
+    type: String,
+    required: true,
+    enum: Object.values(CabinClass),
+  })
   class: CabinClass;
 
   @Prop({ required: true, min: 0 })
@@ -71,7 +75,12 @@ export class Flight {
   @Prop({ required: true })
   arrivalTime: Date;
 
-  @Prop({ required: true, enum: FlightStatus, default: FlightStatus.SCHEDULED })
+  @Prop({
+    type: String,
+    required: true,
+    enum: Object.values(FlightStatus),
+    default: FlightStatus.SCHEDULED,
+  })
   status: FlightStatus;
 
   @Prop({ type: [FlightCabinSchema], required: true, default: [] })
