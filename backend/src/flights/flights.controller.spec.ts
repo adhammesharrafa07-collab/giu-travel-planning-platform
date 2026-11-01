@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { FlightsController } from './flights.controller.js';
 import { FlightsService } from './flights.service.js';
+import { UsersService } from '../users/users.service.js';
 
 describe('FlightsController', () => {
   let controller: FlightsController;
@@ -14,6 +15,12 @@ describe('FlightsController', () => {
         {
           provide: FlightsService,
           useValue: {},
+        },
+        {
+          provide: UsersService,
+          useValue: {
+            findById: vi.fn(),
+          },
         },
         {
           provide: JwtService,

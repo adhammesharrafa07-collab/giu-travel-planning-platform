@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { UsersService } from '../users/users.service.js';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -18,6 +19,12 @@ describe('AuthController', () => {
             login: vi.fn(),
             logout: vi.fn(),
             getMe: vi.fn(),
+          },
+        },
+        {
+          provide: UsersService,
+          useValue: {
+            findById: vi.fn(),
           },
         },
         {

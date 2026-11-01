@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { UsersService } from '../users/users.service.js';
 
 describe('AdminController', () => {
   let controller: AdminController;
@@ -19,6 +20,12 @@ describe('AdminController', () => {
         {
           provide: AuditLogsService,
           useValue: {},
+        },
+        {
+          provide: UsersService,
+          useValue: {
+            findById: vi.fn(),
+          },
         },
         {
           provide: JwtService,
