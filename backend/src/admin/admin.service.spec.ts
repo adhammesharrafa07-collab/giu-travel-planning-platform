@@ -1,12 +1,9 @@
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdminService } from './admin.service.js';
 import { UsersService } from '../users/users.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
-import { PostsService } from '../posts/posts.service.js';
-import { ModeratorAssignment } from './schemas/moderator-assignment.schema.js';
-import { getModelToken } from '@nestjs/mongoose';
-import { getConnectionToken } from '@nestjs/mongoose';
 
 describe('AdminService', () => {
   let service: AdminService;
@@ -36,18 +33,6 @@ describe('AdminService', () => {
           useValue: {
             notify: vi.fn(),
           },
-        },
-        {
-          provide: PostsService,
-          useValue: { moderateContent: vi.fn() },
-        },
-        {
-          provide: getModelToken(ModeratorAssignment.name),
-          useValue: { create: vi.fn() },
-        },
-        {
-          provide: getConnectionToken(),
-          useValue: { collection: vi.fn() },
         },
       ],
     }).compile();

@@ -10,8 +10,6 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
-import { PostsModule } from '../posts/posts.module.js';
-import { AdminReportsController } from './admin-reports.controller.js';
 
 @Module({
   imports: [
@@ -20,9 +18,8 @@ import { AdminReportsController } from './admin-reports.controller.js';
     NotificationsModule,
     UsersModule,
     AuthModule,
-    PostsModule,
   ],
-  controllers: [ReportsController, AdminReportsController],
+  controllers: [ReportsController],
   providers: [ReportsService, RolesGuard],
   exports: [ReportsService],
 })

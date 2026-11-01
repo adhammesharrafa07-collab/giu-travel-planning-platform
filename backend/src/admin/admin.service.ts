@@ -1,24 +1,20 @@
+
 import {
   Injectable,
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Types } from 'mongoose';
 import * as bcrypt from 'bcrypt';
-import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
-import type { Connection } from 'mongoose';
 
 import { UsersService } from '../users/users.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationType } from '../notifications/schemas/notification.schema.js';
-import { UserRole, UserStatus } from '../users/schemas/user.schema.js';
 import {
-  ModeratorAssignment,
-  ModeratorAssignmentDocument,
-} from './schemas/moderator-assignment.schema.js';
-import { AdminBookingsQueryDto } from './dto/admin-bookings-query.dto.js';
-import { PostsService } from '../posts/posts.service.js';
+  UserRole,
+  UserStatus,
+} from '../users/schemas/user.schema.js';
 
 @Injectable()
 export class AdminService {
@@ -26,11 +22,6 @@ export class AdminService {
     private readonly usersService: UsersService,
     private readonly auditLogsService: AuditLogsService,
     private readonly notificationsService: NotificationsService,
-    private readonly postsService: PostsService,
-    @InjectModel(ModeratorAssignment.name)
-    private readonly moderatorAssignmentModel: Model<ModeratorAssignmentDocument>,
-    @InjectConnection()
-    private readonly connection: Connection,
   ) {}
 
   async getAccounts() {
@@ -65,7 +56,9 @@ export class AdminService {
     const email = data.email?.toLowerCase().trim();
 
     if (!name || !email || !data.password?.trim()) {
-      throw new BadRequestException('Name, email, and password are required');
+      throw new BadRequestException(
+        'Name, email, and password are required',
+      );
     }
 
     if (data.password.length < 8) {
@@ -83,7 +76,10 @@ export class AdminService {
       );
     }
 
-    if (data.role === UserRole.HOTEL_MODERATOR && !data.assignedHotel?.trim()) {
+    if (
+      data.role === UserRole.HOTEL_MODERATOR &&
+      !data.assignedHotel?.trim()
+    ) {
       throw new BadRequestException(
         'A hotel moderator must be assigned a hotel',
       );
@@ -95,7 +91,9 @@ export class AdminService {
         : data.assignedHotel?.trim();
 
     if (!assignedId || !Types.ObjectId.isValid(assignedId)) {
-      throw new BadRequestException('A valid airline or hotel ID is required');
+      throw new BadRequestException(
+        'A valid airline or hotel ID is required',
+      );
     }
 
     const hashedPassword = await bcrypt.hash(data.password, 12);
@@ -109,19 +107,6 @@ export class AdminService {
         ? { assignedAirline: new Types.ObjectId(assignedId) }
         : { assignedHotel: new Types.ObjectId(assignedId) }),
     });
-
-    try {
-      await this.moderatorAssignmentModel.create({
-        moderatorId: user._id,
-        role: data.role,
-        ...(data.role === UserRole.AIRLINE_MODERATOR
-          ? { airlineId: new Types.ObjectId(assignedId), hotelId: null }
-          : { airlineId: null, hotelId: new Types.ObjectId(assignedId) }),
-      });
-    } catch (error) {
-      await this.usersService.deleteById(user._id.toString());
-      throw error;
-    }
 
     await this.auditLogsService.log({
       actorId: adminId,
@@ -145,11 +130,16 @@ export class AdminService {
     userId: string,
     status: UserStatus,
   ) {
-    if (!Types.ObjectId.isValid(adminId) || !Types.ObjectId.isValid(userId)) {
+    if (
+      !Types.ObjectId.isValid(adminId) ||
+      !Types.ObjectId.isValid(userId)
+    ) {
       throw new BadRequestException('Invalid account ID');
     }
 
-    if (![UserStatus.ACTIVE, UserStatus.SUSPENDED].includes(status)) {
+    if (
+      ![UserStatus.ACTIVE, UserStatus.SUSPENDED].includes(status)
+    ) {
       throw new BadRequestException('Invalid account status');
     }
 
@@ -160,14 +150,21 @@ export class AdminService {
     }
 
     if (targetUser.role === UserRole.ADMIN) {
-      throw new ForbiddenException('Admin accounts cannot be suspended here');
+      throw new ForbiddenException(
+        'Admin accounts cannot be suspended here',
+      );
     }
 
     if (targetUser.status === status) {
-      throw new BadRequestException(`Account is already ${status}`);
+      throw new BadRequestException(
+        `Account is already ${status}`,
+      );
     }
 
-    const updatedUser = await this.usersService.setStatus(userId, status);
+    const updatedUser = await this.usersService.setStatus(
+      userId,
+      status,
+    );
 
     const action =
       status === UserStatus.SUSPENDED
@@ -203,8 +200,15 @@ export class AdminService {
     return updatedUser;
   }
 
-  async resetPassword(adminId: string, userId: string, newPassword: string) {
-    if (!Types.ObjectId.isValid(adminId) || !Types.ObjectId.isValid(userId)) {
+  async resetPassword(
+    adminId: string,
+    userId: string,
+    newPassword: string,
+  ) {
+    if (
+      !Types.ObjectId.isValid(adminId) ||
+      !Types.ObjectId.isValid(userId)
+    ) {
       throw new BadRequestException('Invalid account ID');
     }
 
@@ -243,113 +247,6 @@ export class AdminService {
     return {
       message: 'Password reset successfully',
       userId,
-    };
-  }
-
-  async getBookings(query: AdminBookingsQueryDto) {
-    if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
-      throw new BadRequestException('The from date must be before the to date');
-    }
-
-    const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
-    const skip = (page - 1) * limit;
-    const types = query.type ? [query.type] : ['flight', 'hotel'];
-    const filter: Record<string, unknown> = {};
-
-    if (query.status) filter.status = query.status;
-    if (query.userId) filter.userId = new Types.ObjectId(query.userId);
-    if (query.from || query.to) {
-      filter.createdAt = {
-        ...(query.from ? { $gte: new Date(query.from) } : {}),
-        ...(query.to ? { $lte: new Date(query.to) } : {}),
-      };
-    }
-
-    const collections = types.map((type) => ({
-      type,
-      collection: this.connection.collection(`${type}bookings`),
-    }));
-    const totals = await Promise.all(
-      collections.map(({ collection }) => collection.countDocuments(filter)),
-    );
-    const rows = await Promise.all(
-      collections.map(async ({ type, collection }) => ({
-        type,
-        items: await collection
-          .find(filter)
-          .sort({ createdAt: -1, _id: -1 })
-          .limit(skip + limit)
-          .toArray(),
-      })),
-    );
-
-    const items: (Record<string, unknown> & { type: string })[] = rows
-      .flatMap(({ type, items }) =>
-        (items as unknown as Record<string, unknown>[]).map((item) => ({
-          ...item,
-          type,
-        })),
-      )
-      .sort((left, right) => {
-        const leftDate = new Date(
-          String((left as Record<string, unknown>).createdAt ?? 0),
-        ).getTime();
-        const rightDate = new Date(
-          String((right as Record<string, unknown>).createdAt ?? 0),
-        ).getTime();
-        return rightDate - leftDate;
-      })
-      .slice(skip, skip + limit);
-    const total = totals.reduce((sum, value) => sum + value, 0);
-
-    return {
-      items,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
-  }
-
-  async moderateContent(
-    adminId: string,
-    type: string,
-    id: string,
-    action: 'hide' | 'restore' | 'delete',
-  ) {
-    const result = await this.postsService.moderateContent(type, id, action);
-    await this.auditLogsService.log({
-      actorId: adminId,
-      action:
-        action === 'hide'
-          ? 'CONTENT_HIDDEN'
-          : action === 'restore'
-            ? 'CONTENT_RESTORED'
-            : 'CONTENT_DELETED',
-      targetType: type,
-      targetId: id,
-      details: { authorId: result.authorId },
-    });
-    await this.notificationsService.notify(
-      result.authorId,
-      NotificationType.MODERATION_RESULT,
-      action === 'hide'
-        ? 'Your content was hidden by a moderator.'
-        : action === 'restore'
-          ? 'Your content was restored by a moderator.'
-          : 'Your content was removed by a moderator.',
-      { contentType: type, contentId: id, action },
-    );
-    return {
-      message:
-        action === 'hide'
-          ? 'Content hidden'
-          : action === 'restore'
-            ? 'Content restored'
-            : 'Content deleted',
     };
   }
 }

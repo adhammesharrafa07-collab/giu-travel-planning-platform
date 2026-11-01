@@ -1,17 +1,21 @@
+
 import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   Get,
   Param,
   Patch,
   Post,
   Req,
-  Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 
 import { AdminService } from './admin.service.js';
@@ -20,10 +24,6 @@ import { UserRole } from '../users/schemas/user.schema.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { AdminBookingsQueryDto } from './dto/admin-bookings-query.dto.js';
-import { CreateModeratorDto } from './dto/create-moderator.dto.js';
-import { ResetPasswordDto } from './dto/reset-password.dto.js';
-import { ModerateContentDto } from './dto/moderate-content.dto.js';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -31,6 +31,19 @@ interface AuthenticatedRequest extends Request {
     id?: string;
     role?: string;
   };
+}
+
+interface CreateModeratorBody {
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  assignedAirline?: string;
+  assignedHotel?: string;
+}
+
+interface ResetPasswordBody {
+  newPassword: string;
 }
 
 @ApiTags('Admin')
@@ -53,13 +66,6 @@ export class AdminController {
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   getAccounts() {
     return this.adminService.getAccounts();
-  }
-
-  @Get('bookings')
-  @ApiOperation({ summary: 'List flight and hotel bookings (admin only)' })
-  @ApiResponse({ status: 200, description: 'Bookings retrieved successfully' })
-  getBookings(@Query() query: AdminBookingsQueryDto) {
-    return this.adminService.getBookings(query);
   }
 
   @Get('audit-logs')
@@ -97,7 +103,10 @@ export class AdminController {
         },
         role: {
           type: 'string',
-          enum: [UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR],
+          enum: [
+            UserRole.AIRLINE_MODERATOR,
+            UserRole.HOTEL_MODERATOR,
+          ],
           example: UserRole.AIRLINE_MODERATOR,
         },
         assignedAirline: {
@@ -122,7 +131,7 @@ export class AdminController {
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   async createModerator(
     @Req() req: AuthenticatedRequest,
-    @Body() body: CreateModeratorDto,
+    @Body() body: CreateModeratorBody,
   ) {
     const adminId = req.user.sub ?? req.user.id;
 
@@ -219,7 +228,7 @@ export class AdminController {
   resetPassword(
     @Req() req: AuthenticatedRequest,
     @Param('id') userId: string,
-    @Body() body: ResetPasswordDto,
+    @Body() body: ResetPasswordBody,
   ) {
     const adminId = req.user.sub ?? req.user.id;
 
@@ -229,44 +238,10 @@ export class AdminController {
       );
     }
 
-    return this.adminService.resetPassword(adminId, userId, body?.newPassword);
-  }
-
-  @Patch('content/:type/:id')
-  @ApiOperation({ summary: 'Hide or restore community content (admin only)' })
-  moderateContentVisibility(
-    @Req() req: AuthenticatedRequest,
-    @Param('type') type: string,
-    @Param('id') id: string,
-    @Body() body: ModerateContentDto,
-  ) {
-    const adminId = req.user.sub ?? req.user.id;
-    if (!adminId) {
-      throw new BadRequestException(
-        'Admin ID is missing from the authenticated user',
-      );
-    }
-    return this.adminService.moderateContent(
+    return this.adminService.resetPassword(
       adminId,
-      type,
-      id,
-      body.isHidden ? 'hide' : 'restore',
+      userId,
+      body?.newPassword,
     );
-  }
-
-  @Delete('content/:type/:id')
-  @ApiOperation({ summary: 'Delete community content (admin only)' })
-  deleteContent(
-    @Req() req: AuthenticatedRequest,
-    @Param('type') type: string,
-    @Param('id') id: string,
-  ) {
-    const adminId = req.user.sub ?? req.user.id;
-    if (!adminId) {
-      throw new BadRequestException(
-        'Admin ID is missing from the authenticated user',
-      );
-    }
-    return this.adminService.moderateContent(adminId, type, id, 'delete');
   }
 }

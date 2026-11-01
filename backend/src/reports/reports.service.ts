@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   BadRequestException,
@@ -7,13 +8,16 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 
-import { Report, ReportReason, ReportStatus } from './schemas/report.schema.js';
+import {
+  Report,
+  ReportReason,
+  ReportStatus,
+} from './schemas/report.schema.js';
 import { CreateReportDto } from './dto/create-report.dto.js';
 
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationType } from '../notifications/schemas/notification.schema.js';
-import { PostsService } from '../posts/posts.service.js';
 
 @Injectable()
 export class ReportsService {
@@ -22,10 +26,12 @@ export class ReportsService {
     private readonly reportModel: Model<Report>,
     private readonly auditLogsService: AuditLogsService,
     private readonly notificationsService: NotificationsService,
-    private readonly postsService: PostsService,
   ) {}
 
-  async create(reporterId: string, dto: CreateReportDto): Promise<Report> {
+  async create(
+    reporterId: string,
+    dto: CreateReportDto,
+  ): Promise<Report> {
     if (!Types.ObjectId.isValid(reporterId)) {
       throw new BadRequestException('Invalid reporter ID');
     }
@@ -37,16 +43,16 @@ export class ReportsService {
     const targetType = dto.targetType.trim().toLowerCase();
     const targetId = new Types.ObjectId(dto.targetId);
 
-    const existingReport = await this.reportModel
-      .findOne({
-        reporterId: new Types.ObjectId(reporterId),
-        targetType,
-        targetId,
-      })
-      .exec();
+    const existingReport = await this.reportModel.findOne({
+      reporterId: new Types.ObjectId(reporterId),
+      targetType,
+      targetId,
+    }).exec();
 
     if (existingReport) {
-      throw new ConflictException('You have already reported this content.');
+      throw new ConflictException(
+        'You have already reported this content.',
+      );
     }
 
     try {
@@ -68,7 +74,9 @@ export class ReportsService {
         'code' in error &&
         error.code === 11000
       ) {
-        throw new ConflictException('You have already reported this content.');
+        throw new ConflictException(
+          'You have already reported this content.',
+        );
       }
 
       throw error;
@@ -82,7 +90,10 @@ export class ReportsService {
 
     const filter = status ? { status } : {};
 
-    return this.reportModel.find(filter).sort({ createdAt: -1 }).exec();
+    return this.reportModel
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .exec();
   }
 
   async findOne(id: string): Promise<Report> {
@@ -102,9 +113,8 @@ export class ReportsService {
   async review(
     id: string,
     reviewerId: string,
-    status?: ReportStatus,
+    status: ReportStatus,
     moderatorNote?: string,
-    action?: 'dismiss' | 'hide' | 'delete',
   ): Promise<Report> {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('Invalid report ID');
@@ -114,32 +124,14 @@ export class ReportsService {
       throw new BadRequestException('Invalid reviewer ID');
     }
 
-    const resolvedStatus = action
-      ? action === 'dismiss'
-        ? ReportStatus.DISMISSED
-        : ReportStatus.RESOLVED
-      : status;
-
     if (
-      !resolvedStatus ||
       ![
         ReportStatus.UNDER_REVIEW,
         ReportStatus.RESOLVED,
         ReportStatus.DISMISSED,
-      ].includes(resolvedStatus)
+      ].includes(status)
     ) {
       throw new BadRequestException('Invalid review status');
-    }
-
-    let moderatedAuthorId: string | undefined;
-    if (action === 'hide' || action === 'delete') {
-      const existingReport = await this.findOne(id);
-      const moderation = await this.postsService.moderateContent(
-        existingReport.targetType,
-        existingReport.targetId.toString(),
-        action,
-      );
-      moderatedAuthorId = moderation.authorId;
     }
 
     const report = await this.reportModel
@@ -147,7 +139,7 @@ export class ReportsService {
         id,
         {
           $set: {
-            status: resolvedStatus,
+            status,
             reviewedBy: new Types.ObjectId(reviewerId),
             moderatorNote: moderatorNote?.trim() || null,
             reviewedAt: new Date(),
@@ -167,8 +159,7 @@ export class ReportsService {
       targetType: 'report',
       targetId: report._id.toString(),
       details: {
-        status: resolvedStatus,
-        action: action ?? null,
+        status,
         reporterId: report.reporterId.toString(),
         contentType: report.targetType,
         contentId: report.targetId.toString(),
@@ -178,29 +169,12 @@ export class ReportsService {
     await this.notificationsService.notify(
       report.reporterId.toString(),
       NotificationType.MODERATION_RESULT,
-      `Your report has been reviewed. Status: ${resolvedStatus}.`,
+      `Your report has been reviewed. Status: ${status}.`,
       {
         reportId: report._id.toString(),
-        status: resolvedStatus,
-        action: action ?? null,
+        status,
       },
     );
-
-    if (moderatedAuthorId) {
-      await this.notificationsService.notify(
-        moderatedAuthorId,
-        NotificationType.MODERATION_RESULT,
-        action === 'hide'
-          ? 'Your reported content was hidden by a moderator.'
-          : 'Your reported content was removed by a moderator.',
-        {
-          reportId: report._id.toString(),
-          contentType: report.targetType,
-          contentId: report.targetId.toString(),
-          action,
-        },
-      );
-    }
 
     return report;
   }

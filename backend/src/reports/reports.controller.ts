@@ -1,3 +1,4 @@
+
 import {
   Body,
   Controller,
@@ -36,41 +37,62 @@ import { ReportStatus } from './schemas/report.schema.js';
 @Controller('reports')
 @UseGuards(JwtAuthGuard)
 export class ReportsController {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(
+    private readonly reportsService: ReportsService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Submit a report' })
   @ApiCreatedResponse({
     description: 'Report submitted successfully.',
   })
-  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateReportDto) {
+  create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateReportDto,
+  ) {
     return this.reportsService.create(user.sub, dto);
   }
 
   @Get()
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.AIRLINE_MODERATOR,
+    UserRole.HOTEL_MODERATOR,
+  )
   @ApiOperation({ summary: 'List reports for moderators and admins' })
   @ApiQuery({
     name: 'status',
     required: false,
     enum: ReportStatus,
   })
-  findAll(@Query('status') status?: ReportStatus) {
+  findAll(
+    @Query('status') status?: ReportStatus,
+  ) {
     return this.reportsService.findAll(status);
   }
 
   @Get(':id')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.AIRLINE_MODERATOR,
+    UserRole.HOTEL_MODERATOR,
+  )
   @ApiOperation({ summary: 'Get a report by ID' })
-  findOne(@Param('id') id: string) {
+  findOne(
+    @Param('id') id: string,
+  ) {
     return this.reportsService.findOne(id);
   }
 
   @Patch(':id/review')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.AIRLINE_MODERATOR,
+    UserRole.HOTEL_MODERATOR,
+  )
   @ApiOperation({ summary: 'Review a report' })
   review(
     @Param('id') id: string,
@@ -82,7 +104,6 @@ export class ReportsController {
       user.sub,
       dto.status,
       dto.moderatorNote,
-      dto.action,
     );
   }
 }
