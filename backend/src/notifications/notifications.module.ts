@@ -1,4 +1,3 @@
-
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import {
@@ -7,6 +6,7 @@ import {
 } from './schemas/notification.schema.js';
 import { NotificationsService } from './notifications.service.js';
 import { NotificationsController } from './notifications.controller.js';
+import { UsersModule } from '../users/users.module.js';
 
 @Module({
   imports: [
@@ -16,6 +16,7 @@ import { NotificationsController } from './notifications.controller.js';
         schema: NotificationSchema,
       },
     ]),
+    UsersModule,
   ],
   controllers: [NotificationsController],
   providers: [NotificationsService],

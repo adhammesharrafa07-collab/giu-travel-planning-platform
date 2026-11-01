@@ -1,3 +1,4 @@
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
@@ -37,7 +38,9 @@ describe('AdminController', () => {
           },
         },
       ],
-    }).compile();
+    }).overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: vi.fn(() => true) })
+      .compile();
 
     controller = module.get<AdminController>(AdminController);
   });

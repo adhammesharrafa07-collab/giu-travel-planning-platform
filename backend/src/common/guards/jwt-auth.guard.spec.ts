@@ -1,0 +1,125 @@
+
+import { Test, TestingModule } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
+import { UnauthorizedException } from '@nestjs/common';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  JwtAuthGuard,
+  AuthenticatedRequest,
+} from './jwt-auth.guard.js';
+import { UsersService } from '../../users/users.service.js';
+import { UserStatus } from '../../users/schemas/user.schema.js';
+
+describe('JwtAuthGuard', () => {
+  let guard: JwtAuthGuard;
+  let jwtService: { verifyAsync: ReturnType<typeof vi.fn> };
+  let usersService: { findById: ReturnType<typeof vi.fn> };
+
+  const payload = {
+    sub: 'user-123',
+    email: 'user@example.com',
+    role: 'tourist',
+  };
+
+  const createContext = (token?: string) => {
+    const request = {
+      cookies: token ? { access_token: token } : {},
+      user: undefined,
+    } as unknown as AuthenticatedRequest;
+
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => request,
+      }),
+    };
+
+    return { context: context as never, request };
+  };
+
+  beforeEach(async () => {
+    jwtService = {
+      verifyAsync: vi.fn(),
+    };
+
+    usersService = {
+      findById: vi.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        JwtAuthGuard,
+        { provide: JwtService, useValue: jwtService },
+        { provide: UsersService, useValue: usersService },
+      ],
+    }).compile();
+
+    guard = module.get<JwtAuthGuard>(JwtAuthGuard);
+  });
+
+  it('allows an active user with a valid token', async () => {
+    jwtService.verifyAsync.mockResolvedValue(payload);
+    usersService.findById.mockResolvedValue({
+      _id: { toString: () => payload.sub },
+      email: payload.email,
+      role: payload.role,
+      status: UserStatus.ACTIVE,
+    });
+
+    const { context, request } = createContext('valid-token');
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+
+    expect(request.user).toEqual({
+      sub: payload.sub,
+      email: payload.email,
+      role: payload.role,
+    });
+
+    expect(usersService.findById).toHaveBeenCalledWith(payload.sub);
+  });
+
+  it('rejects a suspended user with a valid token', async () => {
+    jwtService.verifyAsync.mockResolvedValue(payload);
+    usersService.findById.mockResolvedValue({
+      status: UserStatus.SUSPENDED,
+    });
+
+    const { context } = createContext('valid-token');
+
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('rejects a user who no longer exists', async () => {
+    jwtService.verifyAsync.mockResolvedValue(payload);
+    usersService.findById.mockResolvedValue(null);
+
+    const { context } = createContext('valid-token');
+
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('rejects a request without a token', async () => {
+    const { context } = createContext();
+
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      UnauthorizedException,
+    );
+
+    expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid or expired token', async () => {
+    jwtService.verifyAsync.mockRejectedValue(new Error('Token expired'));
+
+    const { context } = createContext('invalid-token');
+
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+});

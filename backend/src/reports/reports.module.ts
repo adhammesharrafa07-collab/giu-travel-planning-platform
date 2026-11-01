@@ -1,4 +1,3 @@
-
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 
@@ -9,14 +8,16 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
+import { UsersModule } from '../users/users.module.js';
+import { AuthModule } from '../auth/auth.module.js';
 
 @Module({
   imports: [
-    MongooseModule.forFeature([
-      { name: Report.name, schema: ReportSchema },
-    ]),
+    MongooseModule.forFeature([{ name: Report.name, schema: ReportSchema }]),
     AuditLogsModule,
     NotificationsModule,
+    UsersModule,
+    AuthModule,
   ],
   controllers: [ReportsController],
   providers: [ReportsService, RolesGuard],
