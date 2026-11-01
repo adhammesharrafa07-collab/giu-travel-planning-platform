@@ -1,3 +1,4 @@
+
 import {
   CanActivate,
   ExecutionContext,
@@ -49,10 +50,14 @@ export class JwtAuthGuard implements CanActivate {
         );
       }
 
-      request.user = payload;
+      request.user = {
+        sub: user._id.toString(),
+        email: user.email,
+        role: user.role,
+      };
 
       return true;
-    } catch (error) {
+    } catch (error: unknown) {
       if (error instanceof UnauthorizedException) {
         throw error;
       }

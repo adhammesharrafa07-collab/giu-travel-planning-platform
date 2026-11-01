@@ -1,3 +1,4 @@
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { UnauthorizedException } from '@nestjs/common';
@@ -8,9 +9,7 @@ import {
   AuthenticatedRequest,
 } from './jwt-auth.guard.js';
 import { UsersService } from '../../users/users.service.js';
-import {
-  UserStatus,
-} from '../../users/schemas/user.schema.js';
+import { UserStatus } from '../../users/schemas/user.schema.js';
 
 describe('JwtAuthGuard', () => {
   let guard: JwtAuthGuard;
@@ -61,13 +60,22 @@ describe('JwtAuthGuard', () => {
   it('allows an active user with a valid token', async () => {
     jwtService.verifyAsync.mockResolvedValue(payload);
     usersService.findById.mockResolvedValue({
+      _id: { toString: () => payload.sub },
+      email: payload.email,
+      role: payload.role,
       status: UserStatus.ACTIVE,
     });
 
     const { context, request } = createContext('valid-token');
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(request.user).toEqual(payload);
+
+    expect(request.user).toEqual({
+      sub: payload.sub,
+      email: payload.email,
+      role: payload.role,
+    });
+
     expect(usersService.findById).toHaveBeenCalledWith(payload.sub);
   });
 

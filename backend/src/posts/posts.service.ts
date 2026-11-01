@@ -504,7 +504,7 @@ console.log('Collection:', this.postModel.collection.name);
     }
 
     const comment = await this.commentModel
-      .findById(commentId)
+      .findById(new Types.ObjectId(commentId))
       .exec();
 
     if (!comment || comment.isHidden) {
