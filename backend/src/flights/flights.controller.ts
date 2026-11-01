@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   Patch,
   Post,
@@ -159,10 +160,7 @@ export class FlightsController {
   @Roles(UserRole.AIRLINE_MODERATOR)
   @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Get bookings for a flight' })
-  @ApiResponse({
-    status: 501,
-    description: 'Booking module integration is pending',
-  })
+  @ApiResponse({ status: 200, description: 'Bookings retrieved successfully' })
   @ApiResponse({
     status: 403,
     description: 'Not authorized to view these bookings',
@@ -195,10 +193,9 @@ export class FlightsController {
     status: 404,
     description: 'Flight not found',
   })
-  @ApiResponse({
-    status: 501,
-    description: 'Booking module integration is pending',
-  })
+  @ApiResponse({ status: 200, description: 'Passenger CSV exported successfully' })
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="passengers.csv"')
   async exportPassengersCsv(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
