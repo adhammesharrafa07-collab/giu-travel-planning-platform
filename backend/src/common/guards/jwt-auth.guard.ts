@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
-
 import { UsersService } from '../../users/users.service.js';
 import { UserStatus } from '../../users/schemas/user.schema.js';
 
@@ -45,9 +44,9 @@ export class JwtAuthGuard implements CanActivate {
 
       const user = await this.usersService.findById(payload.sub);
 
-      if (!user || user.status === UserStatus.SUSPENDED) {
+      if (!user || user.status !== UserStatus.ACTIVE) {
         throw new UnauthorizedException(
-          'Your account is unavailable or suspended.',
+          'Your account is inactive or suspended.',
         );
       }
 
