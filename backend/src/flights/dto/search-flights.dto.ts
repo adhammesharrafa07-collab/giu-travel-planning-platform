@@ -53,40 +53,40 @@ export class SearchFlightsDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   returnDate?: string;
 
-  @ApiPropertyOptional({ example: 1, minimum: 1 })
+  @ApiPropertyOptional({ type: Number, example: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(1)
-  adults = 1;
+  adults: number = 1;
 
-  @ApiPropertyOptional({ example: 0, minimum: 0 })
+  @ApiPropertyOptional({ type: Number, example: 0, minimum: 0 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
-  children = 0;
+  children: number = 0;
 
-  @ApiPropertyOptional({ example: 0, minimum: 0 })
+  @ApiPropertyOptional({ type: Number, example: 0, minimum: 0 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
-  infants = 0;
+  infants: number = 0;
 
   @ApiPropertyOptional({ enum: CabinClass })
   @IsOptional()
   @IsEnum(CabinClass)
   cabinClass?: CabinClass;
 
-  @ApiPropertyOptional({ example: 100, minimum: 0 })
+  @ApiPropertyOptional({ type: Number, example: 100, minimum: 0 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   minPrice?: number;
 
-  @ApiPropertyOptional({ example: 1000, minimum: 0 })
+  @ApiPropertyOptional({ type: Number, example: 1000, minimum: 0 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
@@ -103,18 +103,18 @@ export class SearchFlightsDto {
   @IsEnum(SortOrder)
   sortOrder = SortOrder.ASC;
 
-  @ApiPropertyOptional({ example: 1, minimum: 1 })
+  @ApiPropertyOptional({ type: Number, example: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(1)
-  page = 1;
+  page: number = 1;
 
-  @ApiPropertyOptional({ example: 10, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ type: Number, example: 10, minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(1)
   @Max(100)
-  limit = 10;
+  limit: number = 10;
 }

@@ -18,6 +18,9 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { PostsModule } from './posts/posts.module.js';
 import { CloudinaryModule } from './cloudinary/cloudinary.module.js';
+import { FlightBookingsModule } from './flight-bookings/flight-bookings.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
+import { RefundsModule } from './refunds/refunds.module.js';
 
 @Module({
   imports: [
@@ -71,6 +74,9 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module.js';
     ReportsModule,
     PostsModule,
     CloudinaryModule,
+    FlightBookingsModule,
+    PaymentsModule,
+    RefundsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

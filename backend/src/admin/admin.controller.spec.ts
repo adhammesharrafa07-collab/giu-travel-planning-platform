@@ -1,9 +1,11 @@
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { UsersService } from '../users/users.service.js';
 
 describe('AdminController', () => {
   let controller: AdminController;
@@ -21,6 +23,12 @@ describe('AdminController', () => {
           useValue: {},
         },
         {
+          provide: UsersService,
+          useValue: {
+            findById: vi.fn(),
+          },
+        },
+        {
           provide: JwtService,
           useValue: {
             sign: vi.fn(),
@@ -30,7 +38,9 @@ describe('AdminController', () => {
           },
         },
       ],
-    }).compile();
+    }).overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: vi.fn(() => true) })
+      .compile();
 
     controller = module.get<AdminController>(AdminController);
   });

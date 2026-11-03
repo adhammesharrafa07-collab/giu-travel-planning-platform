@@ -46,6 +46,41 @@ export class UsersService {
   async findAll(): Promise<UserDocument[]> {
     return this.userModel.find().select('-password').exec();
   }
+  async updateProfile(
+  id: string,
+  updates: { name?: string; email?: string },
+) {
+  const user = await this.userModel.findById(id).exec();
+
+  if (!user) {
+    throw new NotFoundException('User not found');
+  }
+
+  if (updates.email !== undefined) {
+    const email = updates.email.toLowerCase().trim();
+
+    const existingUser = await this.userModel
+      .findOne({ email, _id: { $ne: id } })
+      .exec();
+
+    if (existingUser) {
+      throw new ConflictException('Email is already registered');
+    }
+
+    user.email = email;
+  }
+
+  if (updates.name !== undefined) {
+    user.name = updates.name.trim();
+  }
+
+  await user.save();
+
+  const userObject = user.toObject();
+  const { password, ...safeUser } = userObject;
+
+  return safeUser;
+}
 
   async setStatus(
     id: string,
