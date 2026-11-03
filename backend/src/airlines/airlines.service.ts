@@ -1,5 +1,6 @@
 
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -16,6 +17,7 @@ import { UpdateAirlineDto } from './dto/update-airline.dto.js';
 import { UsersService } from '../users/users.service.js';
 import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
 import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 
 @Injectable()
 export class AirlinesService {
@@ -23,9 +25,10 @@ export class AirlinesService {
     @InjectModel(Airline.name)
     private readonly airlineModel: Model<AirlineDocument>,
     private readonly usersService: UsersService,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  async create(dto: CreateAirlineDto): Promise<AirlineDocument> {
+  async create(dto: CreateAirlineDto, actorId: string): Promise<AirlineDocument> {
     const existing = await this.airlineModel
       .findOne({ code: dto.code.toUpperCase() })
       .exec();
@@ -34,10 +37,17 @@ export class AirlinesService {
       throw new ConflictException('Airline code already exists');
     }
 
-    return this.airlineModel.create({
+    const airline = await this.airlineModel.create({
       ...dto,
       code: dto.code.toUpperCase(),
     });
+    await this.auditLogsService.log({
+      actorId,
+      action: 'airline.created',
+      targetType: 'airline',
+      targetId: String(airline._id),
+    });
+    return airline;
   }
 
   async findById(id: string): Promise<AirlineDocument> {
@@ -85,7 +95,11 @@ export class AirlinesService {
   async update(
     id: string,
     dto: UpdateAirlineDto,
+    actorId: string,
   ): Promise<AirlineDocument> {
+    if (!Object.keys(dto).length) {
+      throw new BadRequestException('At least one airline field must be provided');
+    }
     const airline = await this.findById(id);
 
     if (dto.code) {
@@ -102,12 +116,21 @@ export class AirlinesService {
     }
 
     Object.assign(airline, dto);
-    return airline.save();
+    const updated = await airline.save();
+    await this.auditLogsService.log({
+      actorId,
+      action: 'airline.updated',
+      targetType: 'airline',
+      targetId: id,
+      details: { fields: Object.keys(dto) },
+    });
+    return updated;
   }
 
   async updateBaggagePolicy(
   id: string,
   dto: UpdateBaggagePolicyDto,
+  actorId: string,
 ): Promise<AirlineDocument> {
   const airline = await this.findById(id);
 
@@ -118,12 +141,20 @@ export class AirlinesService {
     currency: dto.currency?.toUpperCase() ?? 'USD',
   };
 
-  return airline.save();
+  const updated = await airline.save();
+  await this.auditLogsService.log({
+    actorId,
+    action: 'airline.baggage_policy_updated',
+    targetType: 'airline',
+    targetId: id,
+  });
+  return updated;
 }
 
 async updateCancellationPolicy(
   id: string,
   dto: UpdateCancellationPolicyDto,
+  actorId: string,
 ): Promise<AirlineDocument> {
   const airline = await this.findById(id);
 
@@ -136,6 +167,13 @@ async updateCancellationPolicy(
       dto.refundPercentageAfterDeparture,
   };
 
-  return airline.save();
+  const updated = await airline.save();
+  await this.auditLogsService.log({
+    actorId,
+    action: 'airline.cancellation_policy_updated',
+    targetType: 'airline',
+    targetId: id,
+  });
+  return updated;
 }
 }

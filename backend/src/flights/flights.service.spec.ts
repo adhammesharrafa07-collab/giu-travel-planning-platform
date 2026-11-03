@@ -1,58 +1,231 @@
-
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { FlightsService } from './flights.service.js';
-import { Flight } from './schemas/flight.schema.js';
+import { Flight, FlightStatus } from './schemas/flight.schema.js';
 import { FlightBooking } from '../flight-bookings/schemas/flight-booking.schema.js';
 import { AirlinesService } from '../airlines/airlines.service.js';
 import { AirportsService } from '../airports/airports.service.js';
 import { UsersService } from '../users/users.service.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
+import { FlightsService } from './flights.service.js';
+
+const AIRLINE_ID = '507f1f77bcf86cd799439011';
+const ORIGIN_ID = '507f1f77bcf86cd799439012';
+const DESTINATION_ID = '507f1f77bcf86cd799439013';
+const FLIGHT_ID = '507f1f77bcf86cd799439014';
+const USER_ID = '507f1f77bcf86cd799439015';
+
+function query(value: unknown) {
+  const result: any = {
+    populate: vi.fn(),
+    sort: vi.fn(),
+    exec: vi.fn().mockResolvedValue(value),
+  };
+  result.populate.mockReturnValue(result);
+  result.sort.mockReturnValue(result);
+  return result;
+}
 
 describe('FlightsService', () => {
   let service: FlightsService;
+  let flightModel: Record<string, any>;
+  let flightBookingModel: Record<string, any>;
+  let airlinesService: Record<string, any>;
+  let airportsService: Record<string, any>;
+  let usersService: Record<string, any>;
+  let auditLogsService: Record<string, any>;
+  let flightBookingsService: Record<string, any>;
 
   beforeEach(async () => {
+    flightModel = {
+      find: vi.fn(),
+      findOne: vi.fn(),
+      findById: vi.fn(),
+      create: vi.fn(),
+      findByIdAndUpdate: vi.fn(),
+      findByIdAndDelete: vi.fn(),
+      countDocuments: vi.fn(),
+      aggregate: vi.fn(),
+      findOneAndUpdate: vi.fn(),
+      updateOne: vi.fn(),
+    };
+    flightBookingModel = { find: vi.fn(), findOne: vi.fn(), exists: vi.fn() };
+    airlinesService = { findById: vi.fn() };
+    airportsService = { findById: vi.fn() };
+    usersService = { findById: vi.fn() };
+    auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
+    flightBookingsService = {
+      handleFlightModified: vi.fn().mockResolvedValue([]),
+      handleFlightCancelled: vi.fn().mockResolvedValue([]),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FlightsService,
-        {
-          provide: getModelToken(Flight.name),
-          useValue: {
-            find: vi.fn(),
-            findOne: vi.fn(),
-            findById: vi.fn(),
-            create: vi.fn(),
-            findByIdAndUpdate: vi.fn(),
-            findByIdAndDelete: vi.fn(),
-            countDocuments: vi.fn(),
-            aggregate: vi.fn(),
-            findOneAndUpdate: vi.fn(),
-            updateOne: vi.fn(),
-          },
-        },
-        {
-          provide: getModelToken(FlightBooking.name),
-          useValue: { find: vi.fn(), findOne: vi.fn(), exists: vi.fn() },
-        },
-        {
-          provide: AirlinesService,
-          useValue: {},
-        },
-        {
-          provide: AirportsService,
-          useValue: {},
-        },
-        {
-          provide: UsersService,
-          useValue: {},
-        },
+        { provide: getModelToken(Flight.name), useValue: flightModel },
+        { provide: getModelToken(FlightBooking.name), useValue: flightBookingModel },
+        { provide: AirlinesService, useValue: airlinesService },
+        { provide: AirportsService, useValue: airportsService },
+        { provide: UsersService, useValue: usersService },
+        { provide: AuditLogsService, useValue: auditLogsService },
+        { provide: FlightBookingsService, useValue: flightBookingsService },
       ],
     }).compile();
 
     service = module.get<FlightsService>(FlightsService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
+  it('creates a flight with UTC dates and initialized cabin inventory', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    airlinesService.findById.mockResolvedValue({ _id: AIRLINE_ID });
+    airportsService.findById
+      .mockResolvedValueOnce({ _id: ORIGIN_ID, timeZone: 'Africa/Cairo' })
+      .mockResolvedValueOnce({ _id: DESTINATION_ID, timeZone: 'Asia/Dubai' });
+    const created = { _id: FLIGHT_ID };
+    flightModel.create.mockResolvedValue(created);
+
+    const result = await service.create({
+      airlineId: AIRLINE_ID,
+      originAirportId: ORIGIN_ID,
+      destinationAirportId: DESTINATION_ID,
+      departureTime: '2026-12-15T10:00:00+02:00',
+      arrivalTime: '2026-12-15T14:00:00+04:00',
+      cabins: [{ class: 'economy', capacity: 10, price: 250, currency: 'USD' }],
+    } as any, USER_ID);
+
+    expect(result).toBe(created);
+    expect(flightModel.create).toHaveBeenCalledWith(expect.objectContaining({
+      departureTime: new Date('2026-12-15T08:00:00.000Z'),
+      arrivalTime: new Date('2026-12-15T10:00:00.000Z'),
+      cabins: [expect.objectContaining({ capacity: 10, availableSeats: 10, heldSeats: 0 })],
+    }));
+    expect(auditLogsService.log).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: USER_ID,
+      action: 'flight.created',
+      targetId: FLIGHT_ID,
+    }));
+  });
+
+  it('reserves seats with one conditional atomic update', async () => {
+    const updated = { cabins: [{ class: 'economy', availableSeats: 3 }] };
+    flightModel.findOneAndUpdate.mockReturnValue(query(updated));
+
+    const result = await service.reserveSeats(FLIGHT_ID, 'economy', 2);
+
+    expect(result.flight).toBe(updated);
+    const [filter, update] = flightModel.findOneAndUpdate.mock.calls[0];
+    expect(filter.status).toBe(FlightStatus.SCHEDULED);
+    expect(filter.cabins.$elemMatch).toEqual({
+      class: 'economy',
+      availableSeats: { $gte: 2 },
+    });
+    expect(update.$inc).toEqual({
+      'cabins.$.availableSeats': -2,
+      'cabins.$.heldSeats': 2,
+    });
+  });
+
+  it('searches by the origin airport local calendar date and available seats', async () => {
+    const makeFlight = (departureTime: string, availableSeats: number) => {
+      const flight: any = {
+        departureTime: new Date(departureTime),
+        arrivalTime: new Date('2026-12-15T10:00:00.000Z'),
+        originAirportId: { _id: ORIGIN_ID, timeZone: 'Africa/Cairo' },
+        destinationAirportId: { _id: DESTINATION_ID, timeZone: 'Asia/Dubai' },
+        cabins: [{ class: 'economy', availableSeats, price: 250 }],
+      };
+      flight.toObject = () => ({ ...flight });
+      return flight;
+    };
+    flightModel.find.mockReturnValue(query([
+      makeFlight('2026-12-14T22:30:00.000Z', 2),
+      makeFlight('2026-12-14T19:00:00.000Z', 2),
+      makeFlight('2026-12-14T22:30:00.000Z', 0),
+    ]));
+
+    const result = await service.search({
+      originAirportId: ORIGIN_ID,
+      destinationAirportId: DESTINATION_ID,
+      departureDate: '2026-12-15',
+      adults: 2,
+      children: 0,
+      infants: 0,
+      cabinClass: 'economy',
+      minPrice: 100,
+      maxPrice: 300,
+      page: 1,
+      limit: 10,
+    } as any);
+
+    expect(result.tripType).toBe('one-way');
+    expect(result.outbound.data).toHaveLength(1);
+    expect(result.outbound.data[0].originAirportId.timeZone).toBe('Africa/Cairo');
+    expect(result.outbound.pagination.total).toBe(1);
+  });
+
+  it('notifies affected bookings and logs when a flight is updated', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    airportsService.findById
+      .mockResolvedValueOnce({ _id: ORIGIN_ID, timeZone: 'Africa/Cairo' })
+      .mockResolvedValueOnce({ _id: DESTINATION_ID, timeZone: 'Asia/Dubai' });
+    const flight: any = {
+      _id: FLIGHT_ID,
+      airlineId: AIRLINE_ID,
+      originAirportId: ORIGIN_ID,
+      destinationAirportId: DESTINATION_ID,
+      departureTime: new Date('2026-12-15T08:00:00Z'),
+      arrivalTime: new Date('2026-12-15T10:00:00Z'),
+      status: FlightStatus.SCHEDULED,
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    flight.save.mockImplementation(async () => flight);
+    flightModel.findById.mockReturnValue(query(flight));
+
+    await service.update(FLIGHT_ID, { departureTime: '2026-12-15T09:00:00Z' } as any, USER_ID);
+
+    expect(flightBookingsService.handleFlightModified).toHaveBeenCalledWith(FLIGHT_ID);
+    expect(auditLogsService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'flight.updated',
+      targetId: FLIGHT_ID,
+    }));
+  });
+
+  it('cancels a flight and delegates booking cancellation, refunds, and notifications', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    const flight: any = {
+      _id: FLIGHT_ID,
+      airlineId: AIRLINE_ID,
+      status: FlightStatus.SCHEDULED,
+      save: vi.fn(),
+    };
+    flight.save.mockImplementation(async () => flight);
+    flightModel.findById.mockReturnValue(query(flight));
+
+    const result = await service.cancel(FLIGHT_ID, USER_ID);
+
+    expect(result.status).toBe(FlightStatus.CANCELLED);
+    expect(flightBookingsService.handleFlightCancelled).toHaveBeenCalledWith(FLIGHT_ID);
+    expect(auditLogsService.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'flight.cancelled',
+      targetId: FLIGHT_ID,
+    }));
+  });
+
+  it('allows retrying booking cancellation after the flight state was persisted', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    const flight: any = { _id: FLIGHT_ID, airlineId: AIRLINE_ID, status: FlightStatus.CANCELLED };
+    flightModel.findById.mockReturnValue(query(flight));
+
+    await service.cancel(FLIGHT_ID, USER_ID);
+
+    expect(flightBookingsService.handleFlightCancelled).toHaveBeenCalledWith(FLIGHT_ID);
+    expect(flight.save).toBeUndefined();
+    expect(auditLogsService.log).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty flight update', async () => {
+    await expect(service.update(FLIGHT_ID, {} as any, USER_ID)).rejects.toMatchObject({
+      status: 400,
+    });
   });
 });

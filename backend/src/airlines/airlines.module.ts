@@ -1,5 +1,6 @@
 
 import { Module } from '@nestjs/common';
+import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AirlinesController } from './airlines.controller.js';
 import { AirlinesService } from './airlines.service.js';
@@ -12,6 +13,7 @@ import { UsersModule } from '../users/users.module.js';
       { name: Airline.name, schema: AirlineSchema },
     ]),
     UsersModule,
+    AuditLogsModule,
   ],
   controllers: [AirlinesController],
   providers: [AirlinesService],

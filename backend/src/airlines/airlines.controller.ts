@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -22,7 +23,6 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { UserRole } from '../users/schemas/user.schema.js';
-import { Put } from '@nestjs/common';
 import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
 import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
 
@@ -38,8 +38,11 @@ export class AirlinesController {
   @ApiOperation({ summary: 'Create an airline' })
   @ApiResponse({ status: 201, description: 'Airline created' })
   @ApiResponse({ status: 409, description: 'Airline code already exists' })
-  create(@Body() dto: CreateAirlineDto) {
-    return this.airlinesService.create(dto);
+  create(
+    @Body() dto: CreateAirlineDto,
+    @CurrentUser() user: { sub: string },
+  ) {
+    return this.airlinesService.create(dto, user.sub);
   }
 
   @Get(':id')
@@ -67,7 +70,7 @@ export class AirlinesController {
       user.role,
     );
 
-    return this.airlinesService.update(id, dto);
+    return this.airlinesService.update(id, dto, user.sub);
   }
 
     @Put(':id/baggage-policy')
@@ -89,7 +92,7 @@ export class AirlinesController {
       user.role,
     );
 
-    return this.airlinesService.updateBaggagePolicy(id, dto);
+    return this.airlinesService.updateBaggagePolicy(id, dto, user.sub);
   }
 
   @Put(':id/cancellation-policy')
@@ -111,6 +114,6 @@ export class AirlinesController {
       user.role,
     );
 
-    return this.airlinesService.updateCancellationPolicy(id, dto);
+    return this.airlinesService.updateCancellationPolicy(id, dto, user.sub);
   }
 }

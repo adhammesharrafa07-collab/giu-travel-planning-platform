@@ -4,6 +4,8 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  forwardRef,
+  Inject,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -32,7 +34,8 @@ import {
   FlightBookingDocument,
   FlightBookingStatus,
 } from '../flight-bookings/schemas/flight-booking.schema.js';
-
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
 function getLocalCalendarDate(date: Date, timeZone: string): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -67,6 +70,9 @@ export class FlightsService {
     private readonly airlinesService: AirlinesService,
     private readonly airportsService: AirportsService,
     private readonly usersService: UsersService,
+    @Inject(forwardRef(() => FlightBookingsService))
+    private readonly flightBookingsService: FlightBookingsService,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async reserveSeats(flightId: string, cabinClass: string, seatCount: number) {
@@ -219,7 +225,7 @@ export class FlightsService {
       );
     }
 
-    return this.flightModel.create({
+    const createdFlight = await this.flightModel.create({
       ...dto,
       airlineId: new Types.ObjectId(dto.airlineId),
       originAirportId: new Types.ObjectId(
@@ -236,6 +242,13 @@ export class FlightsService {
         heldSeats: 0,
       })),
     });
+    await this.auditLogsService.log({
+      actorId,
+      action: 'flight.created',
+      targetType: 'flight',
+      targetId: String(createdFlight._id),
+    });
+    return createdFlight;
   }
 
   async findById(id: string): Promise<FlightDocument> {
@@ -262,6 +275,10 @@ export class FlightsService {
     dto: UpdateFlightDto,
     actorId: string,
   ): Promise<FlightDocument> {
+    if (!Object.keys(dto).length) {
+      throw new BadRequestException('At least one flight field must be provided');
+    }
+
     if (
       !Types.ObjectId.isValid(id) ||
       !Types.ObjectId.isValid(actorId)
@@ -279,6 +296,10 @@ export class FlightsService {
 
     if (!flight) {
       throw new NotFoundException('Flight not found');
+    }
+
+    if (flight.status === FlightStatus.CANCELLED) {
+      throw new BadRequestException('This flight is already cancelled');
     }
 
     // Verify that the moderator owns this flight's airline.
@@ -352,7 +373,16 @@ export class FlightsService {
       flight.arrivalTime = arrival;
     }
 
-    return flight.save();
+    const updatedFlight = await flight.save();
+    await this.auditLogsService.log({
+      actorId,
+      action: 'flight.updated',
+      targetType: 'flight',
+      targetId: id,
+      details: { fields: Object.keys(dto) },
+    });
+    await this.flightBookingsService.handleFlightModified(id);
+    return updatedFlight;
   }
 
   async search(dto: SearchFlightsDto) {
@@ -569,6 +599,10 @@ export class FlightsService {
     dto: CreateFlightCabinDto,
     actorId: string,
   ): Promise<FlightDocument> {
+    if (!Object.keys(dto).length) {
+      throw new BadRequestException('At least one cabin field must be provided');
+    }
+
     if (
       !Types.ObjectId.isValid(flightId) ||
       !Types.ObjectId.isValid(actorId)
@@ -624,7 +658,15 @@ export class FlightsService {
       currency: dto.currency ?? 'USD',
     } as any);
 
-    return flight.save();
+    const updatedFlight = await flight.save();
+    await this.auditLogsService.log({
+      actorId,
+      action: 'flight.cabin_created',
+      targetType: 'flight',
+      targetId: flightId,
+      details: { cabinClass: dto.class },
+    });
+    return updatedFlight;
   }
 
   async updateCabin(
@@ -633,6 +675,10 @@ export class FlightsService {
     dto: UpdateFlightCabinDto,
     actorId: string,
   ): Promise<FlightDocument> {
+    if (!Object.keys(dto).length) {
+      throw new BadRequestException('At least one cabin field must be provided');
+    }
+
     if (
       !Types.ObjectId.isValid(flightId) ||
       !Types.ObjectId.isValid(cabinId) ||
@@ -717,7 +763,16 @@ export class FlightsService {
       cabin.currency = dto.currency;
     }
 
-    return flight.save();
+    const updatedFlight = await flight.save();
+    await this.auditLogsService.log({
+      actorId,
+      action: 'flight.cabin_updated',
+      targetType: 'flight',
+      targetId: flightId,
+      details: { cabinId, fields: Object.keys(dto) },
+    });
+    await this.flightBookingsService.handleFlightModified(flightId);
+    return updatedFlight;
   }
 
   async cancel(
@@ -757,16 +812,23 @@ export class FlightsService {
     }
 
     // Prevent cancelling an already cancelled flight.
-    if (flight.status === FlightStatus.CANCELLED) {
-      throw new BadRequestException(
-        'This flight is already cancelled',
-      );
+    const alreadyCancelled = flight.status === FlightStatus.CANCELLED;
+
+    if (!alreadyCancelled) {
+      flight.status = FlightStatus.CANCELLED;
+      await flight.save();
+      await this.auditLogsService.log({
+        actorId,
+        action: 'flight.cancelled',
+        targetType: 'flight',
+        targetId: id,
+      });
     }
 
-    // Cancel the flight.
-    flight.status = FlightStatus.CANCELLED;
-
-    return flight.save();
+    // Retry unfinished booking notifications/refunds when an earlier attempt
+    // persisted the cancellation but failed while processing affected bookings.
+    await this.flightBookingsService.handleFlightCancelled(id);
+    return flight;
   }
 
 async getBookingsForFlight(

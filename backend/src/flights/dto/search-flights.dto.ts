@@ -4,6 +4,7 @@ import {
   IsEnum,
   IsMongoId,
   IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
@@ -57,6 +58,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   adults: number = 1;
 
@@ -64,6 +66,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(0)
   children: number = 0;
 
@@ -71,6 +74,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(0)
   infants: number = 0;
 
@@ -107,6 +111,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   page: number = 1;
 
@@ -114,6 +119,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   @Max(100)
   limit: number = 10;
