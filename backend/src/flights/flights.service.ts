@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -28,16 +27,105 @@ import { UpdateFlightCabinDto } from './dto/update-flight-cabin.dto.js';
 import { AirlinesService } from '../airlines/airlines.service.js';
 import { AirportsService } from '../airports/airports.service.js';
 import { UsersService } from '../users/users.service.js';
+import {
+  FlightBooking,
+  FlightBookingDocument,
+  FlightBookingStatus,
+} from '../flight-bookings/schemas/flight-booking.schema.js';
 
 @Injectable()
 export class FlightsService {
   constructor(
     @InjectModel(Flight.name)
     private readonly flightModel: Model<FlightDocument>,
+    @InjectModel(FlightBooking.name)
+    private readonly flightBookingModel: Model<FlightBookingDocument>,
     private readonly airlinesService: AirlinesService,
     private readonly airportsService: AirportsService,
     private readonly usersService: UsersService,
   ) {}
+
+  async reserveSeats(flightId: string, cabinClass: string, seatCount: number) {
+    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+      throw new BadRequestException('Invalid flight or seat count');
+    }
+
+    const flight = await this.flightModel.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(flightId),
+        status: FlightStatus.SCHEDULED,
+        departureTime: { $gt: new Date() },
+        cabins: { $elemMatch: { class: cabinClass, availableSeats: { $gte: seatCount } } },
+      },
+      {
+        $inc: {
+          'cabins.$.availableSeats': -seatCount,
+          'cabins.$.heldSeats': seatCount,
+        },
+      },
+      { new: true },
+    ).exec();
+
+    if (!flight) {
+      throw new BadRequestException('Flight is unavailable or does not have enough seats');
+    }
+
+    const cabin = flight.cabins.find((item) => item.class === cabinClass);
+    if (!cabin) {
+      throw new BadRequestException('Requested cabin is unavailable');
+    }
+    return { flight, cabin };
+  }
+
+  async releaseHeldSeats(flightId: string, cabinClass: string, seatCount: number) {
+    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+      return;
+    }
+
+    await this.flightModel.updateOne(
+      {
+        _id: new Types.ObjectId(flightId),
+        cabins: { $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } } },
+      },
+      {
+        $inc: {
+          'cabins.$.availableSeats': seatCount,
+          'cabins.$.heldSeats': -seatCount,
+        },
+      },
+    ).exec();
+  }
+
+  async confirmHeldSeats(flightId: string, cabinClass: string, seatCount: number) {
+    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+      throw new BadRequestException('Invalid flight or seat count');
+    }
+
+    const result = await this.flightModel.updateOne(
+      {
+        _id: new Types.ObjectId(flightId),
+        cabins: { $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } } },
+      },
+      { $inc: { 'cabins.$.heldSeats': -seatCount } },
+    ).exec();
+
+    if (!result.modifiedCount) {
+      throw new BadRequestException('The held seats are no longer available');
+    }
+  }
+
+  async releaseConfirmedSeats(flightId: string, cabinClass: string, seatCount: number) {
+    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) return;
+    await this.flightModel.updateOne(
+      {
+        _id: new Types.ObjectId(flightId),
+        status: FlightStatus.SCHEDULED,
+        departureTime: { $gt: new Date() },
+        cabins: { $elemMatch: { class: cabinClass } },
+      },
+      { $inc: { 'cabins.$.availableSeats': seatCount } },
+    ).exec();
+  }
 
   async create(
     dto: CreateFlightDto,
@@ -677,10 +765,10 @@ async getBookingsForFlight(
     );
   }
 
-  // TODO: Integrate Member 4's Booking service here.
-  throw new NotImplementedException(
-    'Flight booking retrieval is pending integration with the Booking module',
-  );
+  return this.flightBookingModel
+    .find({ 'legs.flightId': new Types.ObjectId(flightId), status: FlightBookingStatus.CONFIRMED })
+    .sort({ createdAt: -1 })
+    .exec();
 }
 
 async exportPassengersCsv(
@@ -715,10 +803,28 @@ async exportPassengersCsv(
     );
   }
 
-  // TODO: Retrieve passengers from Member 4's Booking service.
-  throw new NotImplementedException(
-    'Passenger CSV export is pending integration with the Booking module',
-  );
+  const bookings = await this.flightBookingModel
+    .find({ 'legs.flightId': new Types.ObjectId(flightId), status: FlightBookingStatus.CONFIRMED })
+    .sort({ createdAt: -1 })
+    .exec();
+  const rows = [
+    ['Booking Reference', 'First Name', 'Last Name', 'Passport Number', 'Nationality', 'Date of Birth'],
+    ...bookings.flatMap((booking) =>
+      booking.passengers.map((passenger) => [
+        booking.bookingReference ?? String(booking._id),
+        passenger.firstName,
+        passenger.lastName,
+        passenger.passportNumber,
+        passenger.nationality,
+        new Date(passenger.dateOfBirth).toISOString().slice(0, 10),
+      ]),
+    ),
+  ];
+  const csv = rows
+    .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
+    .join('\r\n');
+
+  return csv;
 }
 
 }

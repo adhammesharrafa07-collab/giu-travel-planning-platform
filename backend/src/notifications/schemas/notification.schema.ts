@@ -7,7 +7,10 @@ export type NotificationDocument = HydratedDocument<Notification>;
 export enum NotificationType {
   BOOKING_CONFIRMED = 'booking_confirmed',
   BOOKING_CANCELLED = 'booking_cancelled',
+  BOOKING_EXPIRED = 'booking_expired',
   REFUND_PROCESSED = 'refund_processed',
+  FLIGHT_CHANGED = 'flight_changed',
+  FLIGHT_CANCELLED = 'flight_cancelled',
   MODERATION_RESULT = 'moderation_result',
   ACCOUNT_SUSPENDED = 'account_suspended',
   ACCOUNT_REACTIVATED = 'account_reactivated',
