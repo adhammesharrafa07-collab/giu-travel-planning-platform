@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   BadRequestException,
@@ -56,7 +57,9 @@ export class PostsService {
     this.validateObjectId(authorId, 'author');
 
     if (!input.title?.trim() || !input.content?.trim()) {
-      throw new BadRequestException('Post title and content are required.');
+      throw new BadRequestException(
+        'Post title and content are required.',
+      );
     }
 
     const status = input.status ?? PostStatus.DRAFT;
@@ -122,7 +125,10 @@ export class PostsService {
     return this.findAll(pagination, tag.trim().toLowerCase());
   }
 
-  async findAuthorProfile(authorId: string, pagination: PaginationDto) {
+  async findAuthorProfile(
+    authorId: string,
+    pagination: PaginationDto,
+  ) {
     this.validateObjectId(authorId, 'author');
 
     const author = await this.userModel
@@ -239,7 +245,9 @@ export class PostsService {
     }
 
     if (post.authorId.toString() !== authorId) {
-      throw new ForbiddenException('You can only edit your own posts.');
+      throw new ForbiddenException(
+        'You can only edit your own posts.',
+      );
     }
 
     if (input.title !== undefined && !input.title.trim()) {
@@ -276,7 +284,10 @@ export class PostsService {
     return post.save();
   }
 
-  async remove(id: string, authorId: string): Promise<{ message: string }> {
+  async remove(
+    id: string,
+    authorId: string,
+  ): Promise<{ message: string }> {
     this.validateObjectId(id, 'post');
     this.validateObjectId(authorId, 'author');
 
@@ -287,7 +298,9 @@ export class PostsService {
     }
 
     if (post.authorId.toString() !== authorId) {
-      throw new ForbiddenException('You can only delete your own posts.');
+      throw new ForbiddenException(
+        'You can only delete your own posts.',
+      );
     }
 
     await Promise.all([
@@ -319,14 +332,20 @@ export class PostsService {
       throw new BadRequestException('An image file is required.');
     }
 
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+    if (
+      !['image/jpeg', 'image/png', 'image/webp'].includes(
+        file.mimetype,
+      )
+    ) {
       throw new BadRequestException(
         'Only JPEG, PNG, and WebP images are allowed.',
       );
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      throw new BadRequestException('Image size must not exceed 5 MB.');
+      throw new BadRequestException(
+        'Image size must not exceed 5 MB.',
+      );
     }
     const post = await this.postModel.findById(postId).exec();
 
@@ -340,13 +359,16 @@ export class PostsService {
       );
     }
 
-    const uploadedImage = await this.cloudinaryService.uploadImage(file);
+    const uploadedImage =
+      await this.cloudinaryService.uploadImage(file);
 
     try {
       post.images.push(uploadedImage);
       await post.save();
     } catch (error) {
-      await this.cloudinaryService.deleteImage(uploadedImage.publicId);
+      await this.cloudinaryService.deleteImage(
+        uploadedImage.publicId,
+      );
       throw error;
     }
 
@@ -357,12 +379,18 @@ export class PostsService {
     };
   }
 
-  async removePostImage(postId: string, authorId: string, publicId: string) {
+  async removePostImage(
+    postId: string,
+    authorId: string,
+    publicId: string,
+  ) {
     this.validateObjectId(postId, 'post');
     this.validateObjectId(authorId, 'author');
 
     if (!publicId?.trim()) {
-      throw new BadRequestException('Image public ID is required.');
+      throw new BadRequestException(
+        'Image public ID is required.',
+      );
     }
 
     const post = await this.postModel.findById(postId).exec();
@@ -382,7 +410,9 @@ export class PostsService {
     );
 
     if (imageIndex === -1) {
-      throw new NotFoundException('Image not found on this post.');
+      throw new NotFoundException(
+        'Image not found on this post.',
+      );
     }
 
     // Remove from the database only after Cloudinary deletion succeeds.
@@ -466,7 +496,9 @@ export class PostsService {
     this.validateObjectId(authorId, 'author');
 
     if (!content?.trim()) {
-      throw new BadRequestException('Comment content cannot be empty.');
+      throw new BadRequestException(
+        'Comment content cannot be empty.',
+      );
     }
 
     const comment = await this.commentModel
@@ -478,7 +510,9 @@ export class PostsService {
     }
 
     if (comment.authorId.toString() !== authorId) {
-      throw new ForbiddenException('You can only edit your own comments.');
+      throw new ForbiddenException(
+        'You can only edit your own comments.',
+      );
     }
 
     await this.findOne(comment.postId.toString());
@@ -495,14 +529,18 @@ export class PostsService {
     this.validateObjectId(commentId, 'comment');
     this.validateObjectId(authorId, 'author');
 
-    const comment = await this.commentModel.findById(commentId).exec();
+    const comment = await this.commentModel
+      .findById(commentId)
+      .exec();
 
     if (!comment || comment.isHidden) {
       throw new NotFoundException('Comment not found.');
     }
 
     if (comment.authorId.toString() !== authorId) {
-      throw new ForbiddenException('You can only delete your own comments.');
+      throw new ForbiddenException(
+        'You can only delete your own comments.',
+      );
     }
 
     await comment.deleteOne();
@@ -510,8 +548,10 @@ export class PostsService {
     return { message: 'Comment deleted successfully.' };
   }
 
-  async likePost(postId: string, userId: string): Promise<{ message: string }> {
-    this.validateObjectId(postId, 'post');
+  async likePost(
+    postId: string,
+    userId: string,
+  ): Promise<{ message: string }> {
     this.validateObjectId(userId, 'user');
 
     await this.findOne(postId);
@@ -577,7 +617,10 @@ export class PostsService {
 
     if (normalizedType === 'post') {
       const post = await this.postModel.findById(id).exec();
-      if (!post) throw new NotFoundException('Post not found.');
+      if (!post) {
+        throw new NotFoundException('Post not found.');
+      }
+
       const authorId = post.authorId.toString();
 
       if (action === 'delete') {
@@ -585,11 +628,13 @@ export class PostsService {
           this.commentModel.deleteMany({ postId: post._id }).exec(),
           this.likeModel.deleteMany({ postId: post._id }).exec(),
         ]);
+
         for (const image of post.images) {
           if (image.publicId) {
             await this.cloudinaryService.deleteImage(image.publicId);
           }
         }
+
         await post.deleteOne();
       } else {
         post.isHidden = action === 'hide';
@@ -601,7 +646,10 @@ export class PostsService {
 
     if (normalizedType === 'comment') {
       const comment = await this.commentModel.findById(id).exec();
-      if (!comment) throw new NotFoundException('Comment not found.');
+      if (!comment) {
+        throw new NotFoundException('Comment not found.');
+      }
+
       const authorId = comment.authorId.toString();
 
       if (action === 'delete') {
