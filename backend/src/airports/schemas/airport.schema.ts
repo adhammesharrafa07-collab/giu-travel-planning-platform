@@ -12,6 +12,12 @@ export class Airport {
   @Prop({ required: true, unique: true, uppercase: true, trim: true })
   code: string;
 
+  @Prop({ required: true, lowercase: true, trim: true })
+  cityId: string;
+
+  @Prop({ required: true, uppercase: true, trim: true })
+  countryCode: string;
+
   @Prop({ required: true, trim: true })
   city: string;
 
