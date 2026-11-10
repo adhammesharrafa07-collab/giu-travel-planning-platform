@@ -59,6 +59,16 @@ export class RefundsService {
       throw new ConflictException('Only confirmed, paid bookings can be refunded');
     }
 
+    if (!forceFullRefund) {
+      const departures = await Promise.all(booking.legs.map(async (leg) => {
+        const flight = await this.flightsService.findById(String(leg.flightId));
+        return new Date(flight.departureTime).getTime();
+      }));
+      if (departures.some((departure) => departure <= Date.now())) {
+        throw new ConflictException('A confirmed flight cannot be cancelled after departure');
+      }
+    }
+
     const payment = await this.paymentModel.findOne({
       _id: booking.paymentId, userId: booking.userId, status: { $in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED] },
     }).exec();
@@ -182,6 +192,16 @@ export class RefundsService {
     if (!Types.ObjectId.isValid(bookingId)) throw new NotFoundException('Booking not found');
     const booking = await this.bookingModel.findById(bookingId).exec();
     if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status !== FlightBookingStatus.CONFIRMED) {
+      throw new ConflictException('Only confirmed bookings can be cancelled for a refund');
+    }
+    const departures = await Promise.all(booking.legs.map(async (leg) => {
+      const flight = await this.flightsService.findById(String(leg.flightId));
+      return new Date(flight.departureTime).getTime();
+    }));
+    if (departures.some((departure) => departure <= Date.now())) {
+      throw new ConflictException('A confirmed flight cannot be cancelled after departure');
+    }
     return this.calculateEligibleRefund(booking);
   }
 

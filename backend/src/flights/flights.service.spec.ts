@@ -125,6 +125,24 @@ describe('FlightsService', () => {
     });
   });
 
+  it('does not oversell the last seats under concurrent reservations', async () => {
+    let availableSeats = 7;
+    flightModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => {
+      const requested = -update.$inc['cabins.$.availableSeats'];
+      if (availableSeats < requested) return query(null);
+      availableSeats -= requested;
+      return query({ cabins: [{ class: 'economy', availableSeats }] });
+    });
+
+    const attempts = await Promise.allSettled(
+      Array.from({ length: 20 }, () => service.reserveSeats(FLIGHT_ID, 'economy', 1)),
+    );
+
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(7);
+    expect(attempts.filter((attempt) => attempt.status === 'rejected')).toHaveLength(13);
+    expect(availableSeats).toBe(0);
+  });
+
   it('searches by the origin airport local calendar date and available seats', async () => {
     const makeFlight = (departureTime: string, availableSeats: number) => {
       const flight: any = {

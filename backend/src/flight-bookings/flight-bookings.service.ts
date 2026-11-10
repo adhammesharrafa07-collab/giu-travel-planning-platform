@@ -148,6 +148,19 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   async cancelForUser(bookingId: string, userId: string, allowPendingPayment = false) {
     const booking = await this.findByIdForUser(bookingId, userId);
     if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status === FlightBookingStatus.CONFIRMED) {
+      if (allowPendingPayment) {
+        throw new BadRequestException('Airline cancellation must use the airline cancellation flow');
+      }
+      const departureTimes = await Promise.all(booking.legs.map(async (leg) => {
+        const flight = await this.flightsService.findById(String(leg.flightId));
+        return new Date(flight.departureTime).getTime();
+      }));
+      if (departureTimes.some((departure) => departure <= Date.now())) {
+        throw new ConflictException('A confirmed flight cannot be cancelled after departure');
+      }
+      throw new BadRequestException('Use the refund quote and confirmation endpoint to cancel a paid booking');
+    }
     if (booking.status !== FlightBookingStatus.HELD) {
       throw new BadRequestException('Only unpaid held bookings can be cancelled');
     }
@@ -251,6 +264,47 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     return this.refundsService.calculateRefundForBooking(bookingId);
   }
 
+  async calculateRefundForUser(bookingId: string, userId: string) {
+    const booking = await this.findByIdForUser(bookingId, userId);
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status !== FlightBookingStatus.CONFIRMED) {
+      throw new ConflictException('Only confirmed bookings can be cancelled for a refund');
+    }
+    const departures = await Promise.all(booking.legs.map(async (leg) => {
+      const flight = await this.flightsService.findById(String(leg.flightId));
+      return new Date(flight.departureTime).getTime();
+    }));
+    if (departures.some((departure) => departure <= Date.now())) {
+      throw new ConflictException('A confirmed flight cannot be cancelled after departure');
+    }
+    const amount = await this.refundsService.calculateRefundForBooking(bookingId);
+    return { bookingId, amount, currency: booking.currency };
+  }
+
+  async cancelConfirmedForUser(bookingId: string, userId: string, expectedRefundAmount: number) {
+    const booking = await this.findByIdForUser(bookingId, userId);
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status !== FlightBookingStatus.CONFIRMED) {
+      throw new ConflictException('Only confirmed bookings can be cancelled');
+    }
+    const departures = await Promise.all(booking.legs.map(async (leg) => {
+      const flight = await this.flightsService.findById(String(leg.flightId));
+      return new Date(flight.departureTime).getTime();
+    }));
+    if (departures.some((departure) => departure <= Date.now())) {
+      throw new ConflictException('A confirmed flight cannot be cancelled after departure');
+    }
+    const quotedAmount = await this.refundsService.calculateRefundForBooking(bookingId);
+    if (Math.round(quotedAmount * 100) !== Math.round(expectedRefundAmount * 100)) {
+      throw new ConflictException('The refund amount changed. Review the updated quote before confirming cancellation.');
+    }
+    return this.refundsService.requestForBooking(
+      bookingId,
+      userId,
+      { reason: 'User cancelled confirmed flight booking' },
+    );
+  }
+
   async acceptPoliciesForUser(bookingId: string, userId: string) {
     const booking = await this.findByIdForUser(bookingId, userId);
     if (!booking) throw new NotFoundException('Booking not found');
@@ -279,6 +333,30 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       legs: booking.legs,
       issuedAt: booking.confirmedAt,
     };
+  }
+
+  async getETicketPdfForUser(bookingId: string, userId: string) {
+    const ticket = await this.getETicketForUser(bookingId, userId);
+    const lines = [
+      'GIU Travel - E-ticket',
+      `Booking reference: ${ticket.bookingReference ?? 'N/A'}`,
+      `E-ticket number: ${ticket.eTicketNumber}`,
+      `Issued: ${new Date(ticket.issuedAt ?? Date.now()).toISOString()}`,
+      '',
+      'PASSENGERS',
+      ...ticket.passengers.map((p, i) => `${i + 1}. ${p.firstName} ${p.lastName} | Passport: ${p.passportNumber}`),
+      '',
+      'ITINERARY',
+      ...await Promise.all(ticket.legs.map(async (leg, i) => {
+        const flight = await this.flightsService.findById(String(leg.flightId));
+        const origin = flight.originAirportId as unknown as { code?: string; timeZone?: string };
+        const destination = flight.destinationAirportId as unknown as { code?: string; timeZone?: string };
+        const departure = formatTicketTime(flight.departureTime, origin.timeZone);
+        const arrival = formatTicketTime(flight.arrivalTime, destination.timeZone);
+        return `${i + 1}. ${origin.code ?? String(flight.originAirportId)} to ${destination.code ?? String(flight.destinationAirportId)} | ${leg.cabinClass} | ${leg.seatCount} passenger(s) | Depart: ${departure} | Arrive: ${arrival}`;
+      })),
+    ];
+    return createSimplePdf(lines);
   }
 
   async hasActiveBookings(userId: string) {
@@ -375,10 +453,16 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
         await this.cancelForUser(String(booking._id), String(booking.userId), true);
       } else if (booking.status === FlightBookingStatus.CONFIRMED) {
         await this.refundsService.refundForFlightCancellation(String(booking._id), String(booking.userId));
-        await this.flightBookingModel.updateOne(
+        const cancelled = await this.flightBookingModel.findOneAndUpdate(
           { _id: booking._id, status: FlightBookingStatus.CONFIRMED },
           { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
+          { new: true },
         ).exec();
+        if (cancelled) {
+          await Promise.all(cancelled.legs.map((leg) =>
+            this.flightsService.releaseConfirmedSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
+          ));
+        }
       }
       if (booking.status === FlightBookingStatus.CONFIRMED) {
         await this.notificationsService.notify(
@@ -464,4 +548,38 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+}
+
+function createSimplePdf(lines: string[]) {
+  const safeLines = lines.map((line) => line.replace(/[^\x20-\x7E]/g, '?').replace(/[\\()]/g, '\\$&'));
+  const textCommands = safeLines.map((line, index) =>
+    `BT /F1 ${index === 0 ? 18 : 10} Tf 50 ${790 - index * 24} Td (${line}) Tj ET`,
+  ).join('\n');
+  const stream = `${textCommands}\n`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}endstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(pdf, 'ascii'));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xrefOffset = Buffer.byteLength(pdf, 'ascii');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return Buffer.from(pdf, 'ascii');
+}
+
+function formatTicketTime(value: Date, timeZone?: string) {
+  const date = new Date(value);
+  if (!timeZone) return date.toISOString();
+  return `${new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone,
+  }).format(date)} (${timeZone})`;
 }
