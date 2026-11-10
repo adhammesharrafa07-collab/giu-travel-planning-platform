@@ -119,7 +119,8 @@ export class AuthController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Authenticated user returned',
+    description:
+      'Current account profile returned, including role, status, and moderator assignment when applicable',
   })
   @ApiResponse({
     status: 401,
@@ -128,13 +129,7 @@ export class AuthController {
   getMe(
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return {
-      user: {
-        id: user.sub,
-        email: user.email,
-        role: user.role,
-      },
-    };
+    return this.authService.getMe(user.sub);
   }
 
   @Patch('change-password')
