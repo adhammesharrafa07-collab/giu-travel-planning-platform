@@ -31,7 +31,8 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectModel(FlightBooking.name)
     private readonly flightBookingModel: Model<FlightBookingDocument>,
-    private readonly flightsService: FlightsService,
+    @Inject(forwardRef(() => FlightsService))
+    private readonly flightsService: any,
     private readonly notificationsService: NotificationsService,
     private readonly auditLogsService: AuditLogsService,
     @Inject(forwardRef(() => RefundsService))

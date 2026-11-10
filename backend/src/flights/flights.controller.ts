@@ -193,7 +193,6 @@ export class FlightsController {
     status: 404,
     description: 'Flight not found',
   })
-  @ApiResponse({ status: 200, description: 'Passenger CSV exported successfully' })
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="passengers.csv"')
   async exportPassengersCsv(

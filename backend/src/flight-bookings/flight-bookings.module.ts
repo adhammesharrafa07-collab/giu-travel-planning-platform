@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 
 import {
@@ -21,7 +21,7 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
         schema: FlightBookingSchema,
       },
     ]),
-    FlightsModule,
+    forwardRef(() => FlightsModule),
     UsersModule,
     NotificationsModule,
     AuditLogsModule,

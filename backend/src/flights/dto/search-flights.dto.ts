@@ -1,12 +1,13 @@
-
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDateString,
   IsEnum,
   IsMongoId,
   IsNumber,
+  IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -35,20 +36,29 @@ export class SearchFlightsDto {
   @IsMongoId()
   destinationAirportId?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-15' })
+  @ApiPropertyOptional({
+    example: '2026-12-15',
+    description: 'Departure calendar date at the origin airport',
+  })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   departureDate?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-20' })
+  @ApiPropertyOptional({
+    example: '2026-12-20',
+    description: 'Return calendar date at the return flight origin airport',
+  })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   returnDate?: string;
 
   @ApiPropertyOptional({ type: Number, example: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   adults: number = 1;
 
@@ -56,6 +66,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(0)
   children: number = 0;
 
@@ -63,6 +74,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(0)
   infants: number = 0;
 
@@ -99,6 +111,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   page: number = 1;
 
@@ -106,6 +119,7 @@ export class SearchFlightsDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @IsInt()
   @Min(1)
   @Max(100)
   limit: number = 10;

@@ -1,0 +1,11 @@
+AI usage log
+============
+
+Date: 2026-11-06
+Student: Member 3
+Tool: ChatGPT / OpenAI Codex
+Related requirements: FLT-01 to FLT-18, FLT-29, airport reference data and IANA time zones
+
+Prompt: Compare Member 3's work with the project descriptions, complete missing assigned work, and test the backend in VS Code and Swagger.
+
+How the output was used: Reviewed the flight, airline, airport, booking-coordination, and refund integration code; added official airport reference data and an idempotent seed script; documented environment setup and API use; validated the seed dry-run, built the backend, and ran 32 tests. Live Swagger verification was attempted but could not complete because all Atlas servers reset the backend connection during startup. The student remains responsible for reviewing and understanding all submitted code.

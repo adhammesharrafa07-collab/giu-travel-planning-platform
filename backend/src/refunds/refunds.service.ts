@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -39,7 +41,7 @@ export class RefundsService {
     @InjectModel(Payment.name) private readonly paymentModel: Model<PaymentDocument>,
     @InjectModel(FlightBooking.name) private readonly bookingModel: Model<FlightBookingDocument>,
     private readonly configService: ConfigService,
-    private readonly flightsService: FlightsService,
+    @Inject(forwardRef(() => FlightsService)) private readonly flightsService: any,
     private readonly airlinesService: AirlinesService,
     private readonly notificationsService: NotificationsService,
     private readonly auditLogsService: AuditLogsService,
