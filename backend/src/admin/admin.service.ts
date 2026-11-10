@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -312,6 +313,127 @@ export class AdminService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async changeProviderStatus(
+    adminId: string,
+    type: string,
+    providerId: string,
+    isActive: boolean,
+  ) {
+    if (!Types.ObjectId.isValid(adminId) || !Types.ObjectId.isValid(providerId)) {
+      throw new BadRequestException('Invalid admin or provider ID');
+    }
+    if (type !== 'airline' && type !== 'hotel') {
+      throw new BadRequestException('Provider type must be airline or hotel');
+    }
+
+    const id = new Types.ObjectId(providerId);
+    const providerCollection = this.connection.collection(
+      type === 'airline' ? 'airlines' : 'hotels',
+    );
+    const provider = await providerCollection.findOne({ _id: id });
+    if (!provider) {
+      throw new NotFoundException(`${type} provider not found`);
+    }
+
+    const currentlyActive = provider.isActive !== false;
+    if (currentlyActive === isActive) {
+      throw new BadRequestException(
+        `Provider is already ${isActive ? 'active' : 'deactivated'}`,
+      );
+    }
+
+    await providerCollection.updateOne({ _id: id }, { $set: { isActive } });
+
+    const bookingUsers = await this.findConfirmedBookingUsers(type, id);
+    const assignments = await this.connection
+      .collection('moderatorassignments')
+      .find(type === 'airline' ? { airlineId: id } : { hotelId: id })
+      .project({ moderatorId: 1 })
+      .toArray();
+    const affectedUserIds = new Set<string>([
+      ...bookingUsers,
+      ...assignments
+        .map((assignment) => String(assignment.moderatorId ?? ''))
+        .filter((userId) => Types.ObjectId.isValid(userId)),
+    ]);
+
+    await this.auditLogsService.log({
+      actorId: adminId,
+      action: isActive ? 'PROVIDER_REACTIVATED' : 'PROVIDER_DEACTIVATED',
+      targetType: type === 'airline' ? 'Airline' : 'Hotel',
+      targetId: providerId,
+      details: {
+        name: provider.name ?? null,
+        previousStatus: currentlyActive ? 'active' : 'deactivated',
+        newStatus: isActive ? 'active' : 'deactivated',
+        affectedUsers: affectedUserIds.size,
+      },
+    });
+
+    await Promise.all(
+      [...affectedUserIds].map((userId) =>
+        this.notificationsService.notify(
+          userId,
+          NotificationType.PROVIDER_STATUS_CHANGED,
+          isActive
+            ? `Your provider ${String(provider.name ?? type)} is active again.`
+            : `Your provider ${String(provider.name ?? type)} was deactivated. Existing confirmed bookings remain valid.`,
+          { providerType: type, providerId, isActive },
+        ),
+      ),
+    );
+
+    return {
+      message: isActive ? 'Provider reactivated' : 'Provider deactivated',
+      provider: { type, id: providerId, isActive },
+      notifiedUsers: affectedUserIds.size,
+    };
+  }
+
+  private async findConfirmedBookingUsers(
+    type: 'airline' | 'hotel',
+    providerId: Types.ObjectId,
+  ): Promise<string[]> {
+    if (type === 'airline') {
+      const flights = await this.connection
+        .collection('flights')
+        .find({
+          airlineId: providerId,
+          status: 'scheduled',
+          departureTime: { $gt: new Date() },
+        })
+        .project({ _id: 1 })
+        .toArray();
+      const flightIds = flights.map((flight) => flight._id);
+      if (flightIds.length === 0) return [];
+
+      const bookings = await this.connection
+        .collection('flightbookings')
+        .find({
+          status: 'confirmed',
+          'legs.flightId': { $in: flightIds },
+        })
+        .project({ userId: 1 })
+        .toArray();
+      return bookings
+        .map((booking) => String(booking.userId ?? ''))
+        .filter((userId) => Types.ObjectId.isValid(userId));
+    }
+
+    const bookings = await this.connection
+      .collection('hotelbookings')
+      .find({
+        hotelId: providerId,
+        status: 'confirmed',
+        checkOut: { $gt: new Date() },
+      })
+      .project({ userId: 1 })
+      .toArray();
+    return bookings
+      .map((booking) => String(booking.userId ?? ''))
+      .filter((userId) => Types.ObjectId.isValid(userId));
   }
 
   async moderateContent(

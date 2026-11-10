@@ -14,6 +14,7 @@ export enum NotificationType {
   MODERATION_RESULT = 'moderation_result',
   ACCOUNT_SUSPENDED = 'account_suspended',
   ACCOUNT_REACTIVATED = 'account_reactivated',
+  PROVIDER_STATUS_CHANGED = 'provider_status_changed',
   GENERAL = 'general',
 }
 

@@ -191,6 +191,54 @@ export class AdminController {
     );
   }
 
+  @Patch('providers/:type/:id/deactivate')
+  @ApiOperation({ summary: 'Deactivate an airline or hotel provider (admin only)' })
+  @ApiResponse({ status: 200, description: 'Provider deactivated successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid provider type or ID' })
+  @ApiResponse({ status: 404, description: 'Provider not found' })
+  deactivateProvider(
+    @Req() req: AuthenticatedRequest,
+    @Param('type') type: string,
+    @Param('id') providerId: string,
+  ) {
+    const adminId = req.user.sub ?? req.user.id;
+    if (!adminId) {
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
+    }
+    return this.adminService.changeProviderStatus(
+      adminId,
+      type,
+      providerId,
+      false,
+    );
+  }
+
+  @Patch('providers/:type/:id/reactivate')
+  @ApiOperation({ summary: 'Reactivate an airline or hotel provider (admin only)' })
+  @ApiResponse({ status: 200, description: 'Provider reactivated successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid provider type or ID' })
+  @ApiResponse({ status: 404, description: 'Provider not found' })
+  reactivateProvider(
+    @Req() req: AuthenticatedRequest,
+    @Param('type') type: string,
+    @Param('id') providerId: string,
+  ) {
+    const adminId = req.user.sub ?? req.user.id;
+    if (!adminId) {
+      throw new BadRequestException(
+        'Admin ID is missing from the authenticated user',
+      );
+    }
+    return this.adminService.changeProviderStatus(
+      adminId,
+      type,
+      providerId,
+      true,
+    );
+  }
+
   @Post('users/:id/reset-password')
   @ApiOperation({ summary: 'Reset a user password (admin only)' })
   @ApiBody({
