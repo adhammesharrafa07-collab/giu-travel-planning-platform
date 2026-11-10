@@ -347,8 +347,6 @@ export class PostsService {
         'Image size must not exceed 5 MB.',
       );
     }
-console.log('Database:', this.postModel.db.name);
-console.log('Collection:', this.postModel.collection.name);
     const post = await this.postModel.findById(postId).exec();
 
     if (!post) {
@@ -554,7 +552,6 @@ console.log('Collection:', this.postModel.collection.name);
     postId: string,
     userId: string,
   ): Promise<{ message: string }> {
-    this.validateObjectId(postId, 'post');
     this.validateObjectId(userId, 'user');
 
     await this.findOne(postId);
@@ -608,6 +605,66 @@ console.log('Collection:', this.postModel.collection.name);
       .exec();
 
     return { message: 'Like removed successfully.' };
+  }
+
+  async moderateContent(
+    type: string,
+    id: string,
+    action: 'hide' | 'restore' | 'delete',
+  ): Promise<{ authorId: string }> {
+    this.validateObjectId(id, 'content');
+    const normalizedType = type.toLowerCase();
+
+    if (normalizedType === 'post') {
+      const post = await this.postModel.findById(id).exec();
+      if (!post) {
+        throw new NotFoundException('Post not found.');
+      }
+
+      const authorId = post.authorId.toString();
+
+      if (action === 'delete') {
+        await Promise.all([
+          this.commentModel.deleteMany({ postId: post._id }).exec(),
+          this.likeModel.deleteMany({ postId: post._id }).exec(),
+        ]);
+
+        for (const image of post.images) {
+          if (image.publicId) {
+            await this.cloudinaryService.deleteImage(image.publicId);
+          }
+        }
+
+        await post.deleteOne();
+      } else {
+        post.isHidden = action === 'hide';
+        await post.save();
+      }
+
+      return { authorId };
+    }
+
+    if (normalizedType === 'comment') {
+      const comment = await this.commentModel.findById(id).exec();
+      if (!comment) {
+        throw new NotFoundException('Comment not found.');
+      }
+
+      const authorId = comment.authorId.toString();
+
+      if (action === 'delete') {
+        await comment.deleteOne();
+      } else {
+        comment.isHidden = action === 'hide';
+        await comment.save();
+      }
+
+      return { authorId };
+    }
+
+    throw new BadRequestException(
+      'Content type must be either post or comment.',
+    );
   }
 
   private validateObjectId(id: string, label: string): void {
