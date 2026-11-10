@@ -4,6 +4,8 @@ import {
   MinLength,
   MaxLength,
   Matches,
+  IsBoolean,
+  Equals,
 } from 'class-validator';
 
 export class RegisterDto {
@@ -19,9 +21,13 @@ export class RegisterDto {
   @IsString()
   @MinLength(8)
   @MaxLength(72)
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/, {
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, {
     message:
-      'Password must contain at least one uppercase letter, one lowercase letter, and one number',
+      'Password must contain at least one letter and one number',
   })
   password: string;
+
+  @IsBoolean()
+  @Equals(true, { message: 'Terms and privacy consent is required' })
+  acceptedTerms: boolean;
 }

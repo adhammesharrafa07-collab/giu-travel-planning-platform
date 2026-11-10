@@ -3,6 +3,8 @@ import {
   ConflictException,
   HttpException,
   Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -56,7 +58,8 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
 ]);
 
 @Injectable()
-export class PaymentsService {
+export class PaymentsService implements OnModuleInit, OnModuleDestroy {
+  private expiryTimer: ReturnType<typeof setInterval> | undefined;
   constructor(
     @InjectModel(Payment.name)
     private readonly paymentModel: Model<PaymentDocument>,
@@ -72,6 +75,47 @@ export class PaymentsService {
     private readonly notificationsService: NotificationsService,
     private readonly auditLogsService: AuditLogsService,
   ) {}
+
+  onModuleInit() {
+    this.expiryTimer = setInterval(() => {
+      void this.cancelExpiredPaymentIntents().catch((error: unknown) => {
+        console.error('Unable to cancel payment intents for expired booking holds:', error);
+      });
+    }, 30_000);
+    this.expiryTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
+
+  private async cancelExpiredPaymentIntents() {
+    const pending = await this.paymentModel.find({
+      status: PaymentStatus.PROCESSING,
+      providerPaymentIntentId: { $type: 'string' },
+    }).exec();
+    for (const payment of pending) {
+      const booking = await this.bookingModel.findById(payment.bookingId).exec();
+      const expired = !booking || booking.status !== FlightBookingStatus.HELD || booking.holdExpiresAt <= new Date();
+      if (!expired) continue;
+      try {
+        const intent = await this.getStripeIntent(payment.providerPaymentIntentId!);
+        if (intent.status === 'succeeded') continue; // The webhook handles late success and refunds it.
+        if (intent.status !== 'canceled') {
+          await this.stripeRequest<StripePaymentIntent>(
+            `/v1/payment_intents/${encodeURIComponent(intent.id)}/cancel`,
+            { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams() },
+          );
+        }
+        await this.paymentModel.updateOne(
+          { _id: payment._id, status: PaymentStatus.PROCESSING },
+          { $set: { status: PaymentStatus.CANCELLED, failedAt: new Date(), failureMessage: 'Booking hold expired' } },
+        ).exec();
+      } catch (error) {
+        console.error(`Unable to cancel expired payment intent for payment ${String(payment._id)}:`, error);
+      }
+    }
+  }
 
   async createIntent(bookingId: string, userId: string, dto: CreatePaymentIntentDto) {
     if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId)) {
@@ -344,6 +388,16 @@ export class PaymentsService {
         payment.status = total >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
         if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
         await payment.save();
+      }
+      const cancelledBooking = await this.bookingModel.findOneAndUpdate(
+        { _id: refund.bookingId, status: FlightBookingStatus.CONFIRMED },
+        { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
+        { new: true },
+      ).exec();
+      if (cancelledBooking) {
+        await Promise.all(cancelledBooking.legs.map((leg) =>
+          this.flightsService.releaseConfirmedSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
+        ));
       }
       if (!wasAlreadySucceeded) {
         await this.notificationsService.notify(

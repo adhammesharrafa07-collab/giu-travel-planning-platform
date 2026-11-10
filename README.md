@@ -15,18 +15,18 @@ NestJS backend for the Travel Planning and Booking Platform. The repository is c
 
 The API runs at http://localhost:3001; Swagger UI is at http://localhost:3001/api/docs.
 
-## Reference airports
+## Reference data and seeded administrator
 
-The official Airports.csv reference data is stored at backend/data/reference/Airports.csv. Validate the file without connecting to a database:
+The official countries, cities, airports, and attractions reference data is stored under backend/data/reference. Validate all rows, cross references, and airport time zones without connecting to a database:
 
     cd backend
-    npm run seed:airports:check
+    npm run seed:check
 
-To insert or update the official airport records in the configured shared Atlas database, set MONGODB_URI in backend/.env and run:
+To insert or update the reference data and create the initial administrator, configure MONGODB_URI, ADMIN_EMAIL, ADMIN_PASSWORD, and optionally ADMIN_NAME in backend/.env, then run:
 
-    npm run seed:airports
+    npm run seed
 
-The seed matches airports by IATA code, updates the reference fields, preserves existing unrelated records, and does not delete data.
+The seed is idempotent, matches airports by IATA code to preserve existing ObjectId references, and does not delete data. Registration is restricted to tourist accounts; create the initial admin through this seed command.
 
 ## Build and tests
 

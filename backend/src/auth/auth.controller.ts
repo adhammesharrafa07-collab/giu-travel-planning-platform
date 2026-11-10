@@ -8,6 +8,8 @@ import {
   Get,
   Patch,
   UseGuards,
+  Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 
 import {
@@ -16,7 +18,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -74,14 +76,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const result = await this.authService.login(loginDto);
-
-    response.cookie('access_token', result.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    this.setAuthCookies(response, result.accessToken, result.refreshToken);
 
     return {
       user: result.user,
@@ -98,18 +93,34 @@ export class AuthController {
     description: 'Logged out successfully',
   })
   async logout(
+    @Req() request: Request & { cookies?: Record<string, string> },
     @Res({ passthrough: true }) response: Response,
   ) {
-    response.clearCookie('access_token', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
+    await this.authService.logout(
+      request.cookies?.access_token,
+      request.cookies?.refresh_token,
+    );
+    this.clearAuthCookies(response);
 
     return {
       message: 'Logged out successfully',
     };
+  }
+
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rotate the authentication cookies for an active session' })
+  @ApiResponse({ status: 200, description: 'Authentication cookies refreshed' })
+  @ApiResponse({ status: 401, description: 'Refresh token is invalid, revoked or idle-expired' })
+  async refresh(
+    @Req() request: Request & { cookies?: Record<string, string> },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const refreshToken = request.cookies?.refresh_token;
+    if (!refreshToken) throw new UnauthorizedException('Refresh token is required');
+    const result = await this.authService.refresh(refreshToken);
+    this.setAuthCookies(response, result.accessToken, result.refreshToken);
+    return { user: result.user };
   }
 
   @Get('me')
@@ -144,11 +155,14 @@ export class AuthController {
     status: 401,
     description: 'Authentication required or current password incorrect',
   })
-  changePassword(
+  async changePassword(
     @CurrentUser() user: AuthenticatedUser,
     @Body() changePasswordDto: ChangePasswordDto,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.authService.changePassword(user.sub, changePasswordDto);
+    const result = await this.authService.changePassword(user.sub, changePasswordDto);
+    this.clearAuthCookies(response);
+    return result;
   }
 
   @Get('admin-test')
@@ -180,5 +194,37 @@ export class AuthController {
         role: user.role,
       },
     };
+  }
+
+  private setAuthCookies(response: Response, accessToken: string, refreshToken: string) {
+    response.cookie('access_token', accessToken, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 30 * 60 * 1000,
+    });
+    response.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: '/api/auth',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+  }
+
+  private clearAuthCookies(response: Response) {
+    response.clearCookie('access_token', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: '/',
+    });
+    response.clearCookie('refresh_token', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: '/api/auth',
+    });
   }
 }

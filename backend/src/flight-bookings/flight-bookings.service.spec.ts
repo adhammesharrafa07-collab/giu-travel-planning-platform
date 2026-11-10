@@ -9,12 +9,21 @@ import { RefundsService } from '../refunds/refunds.service.js';
 
 describe('FlightBookingsService', () => {
   let service: FlightBookingsService;
-  let bookingModel: { findOneAndUpdate: ReturnType<typeof vi.fn>; findById: ReturnType<typeof vi.fn> };
-  let flightsService: { confirmHeldSeats: ReturnType<typeof vi.fn> };
+  let bookingModel: Record<string, ReturnType<typeof vi.fn>>;
+  let flightsService: Record<string, ReturnType<typeof vi.fn>>;
+  let refundsService: Record<string, ReturnType<typeof vi.fn>>;
+
+  const query = (value: unknown) => ({ exec: vi.fn().mockResolvedValue(value) });
 
   beforeEach(async () => {
-    bookingModel = { findOneAndUpdate: vi.fn(), findById: vi.fn() };
-    flightsService = { confirmHeldSeats: vi.fn().mockResolvedValue(undefined) };
+    bookingModel = {
+      findOneAndUpdate: vi.fn(), findById: vi.fn(), findOne: vi.fn(), find: vi.fn(),
+    };
+    flightsService = {
+      confirmHeldSeats: vi.fn().mockResolvedValue(undefined),
+      findById: vi.fn(),
+    };
+    refundsService = { calculateRefundForBooking: vi.fn(), requestForBooking: vi.fn() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FlightBookingsService,
@@ -22,7 +31,7 @@ describe('FlightBookingsService', () => {
         { provide: FlightsService, useValue: flightsService },
         { provide: NotificationsService, useValue: {} },
         { provide: AuditLogsService, useValue: {} },
-        { provide: RefundsService, useValue: {} },
+        { provide: RefundsService, useValue: refundsService },
       ],
     }).compile();
 
@@ -47,5 +56,96 @@ describe('FlightBookingsService', () => {
     expect(update.bookingReference).toMatch(/^[A-F0-9]{10}$/);
     expect(update.eTicketNumber).toMatch(/^ET-[A-F0-9]{12}$/);
     expect(flightsService.confirmHeldSeats).toHaveBeenCalledWith(booking.legs[0].flightId, 'economy', 1);
+  });
+
+  it('returns a policy-based refund quote for upcoming confirmed flights', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013',
+      status: 'confirmed', currency: 'USD',
+      legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
+    };
+    bookingModel.find.mockReturnValue(query([]));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    flightsService.findById.mockResolvedValue({ departureTime: new Date(Date.now() + 86_400_000) });
+    refundsService.calculateRefundForBooking.mockResolvedValue(45.75);
+
+    await expect(service.calculateRefundForUser(booking._id, booking.userId)).resolves.toEqual({
+      bookingId: booking._id, amount: 45.75, currency: 'USD',
+    });
+  });
+
+  it('blocks a cancellation refund quote after a flight has departed', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013', status: 'confirmed',
+      legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
+    };
+    bookingModel.find.mockReturnValue(query([]));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    flightsService.findById.mockResolvedValue({ departureTime: new Date(Date.now() - 60_000) });
+
+    await expect(service.calculateRefundForUser(booking._id, booking.userId))
+      .rejects.toThrow('A confirmed flight cannot be cancelled after departure');
+    expect(refundsService.calculateRefundForBooking).not.toHaveBeenCalled();
+  });
+
+  it('requests a refund only when the user confirms the current quote amount', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013', status: 'confirmed',
+      legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
+    };
+    bookingModel.find.mockReturnValue(query([]));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    flightsService.findById.mockResolvedValue({ departureTime: new Date(Date.now() + 86_400_000) });
+    refundsService.calculateRefundForBooking.mockResolvedValue(45.75);
+    refundsService.requestForBooking.mockResolvedValue({ status: 'processing', amount: 45.75 });
+
+    await expect(service.cancelConfirmedForUser(booking._id, booking.userId, 45.75)).resolves.toEqual({
+      status: 'processing', amount: 45.75,
+    });
+    expect(refundsService.requestForBooking).toHaveBeenCalledWith(
+      booking._id, booking.userId, { reason: 'User cancelled confirmed flight booking' },
+    );
+  });
+
+  it('rejects cancellation if the confirmed refund amount no longer matches the quote', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013', status: 'confirmed',
+      legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
+    };
+    bookingModel.find.mockReturnValue(query([]));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    flightsService.findById.mockResolvedValue({ departureTime: new Date(Date.now() + 86_400_000) });
+    refundsService.calculateRefundForBooking.mockResolvedValue(45.75);
+
+    await expect(service.cancelConfirmedForUser(booking._id, booking.userId, 45.74))
+      .rejects.toThrow('The refund amount changed');
+    expect(refundsService.requestForBooking).not.toHaveBeenCalled();
+  });
+
+  it('renders a downloadable PDF e-ticket with booking and itinerary details', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013',
+      status: 'confirmed', bookingReference: 'ABC1234567', eTicketNumber: 'ET-123456789ABC',
+      confirmedAt: new Date('2026-11-01T12:00:00Z'),
+      passengers: [{ firstName: 'Ada', lastName: 'Lovelace', passportNumber: 'P123' }],
+      legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
+    };
+    bookingModel.find.mockReturnValue(query([]));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    flightsService.findById.mockResolvedValue({
+      originAirportId: { code: 'CAI', timeZone: 'Africa/Cairo' },
+      destinationAirportId: { code: 'DXB', timeZone: 'Asia/Dubai' },
+      departureTime: new Date('2026-12-01T08:00:00Z'),
+      arrivalTime: new Date('2026-12-01T12:00:00Z'),
+    });
+
+    const pdf = await service.getETicketPdfForUser(booking._id, booking.userId);
+
+    expect(Buffer.isBuffer(pdf)).toBe(true);
+    expect(pdf.subarray(0, 8).toString('ascii')).toBe('%PDF-1.4');
+    expect(pdf.toString('ascii')).toContain('ABC1234567');
+    expect(pdf.toString('ascii')).toContain('ET-123456789ABC');
+    expect(pdf.toString('ascii')).toContain('Ada Lovelace');
+    expect(pdf.toString('ascii')).toContain('CAI to DXB');
   });
 });

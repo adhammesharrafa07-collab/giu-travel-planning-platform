@@ -14,6 +14,7 @@ export enum UserRole {
 export enum UserStatus {
   ACTIVE = 'active',
   SUSPENDED = 'suspended',
+  DEACTIVATED = 'deactivated',
 }
 
 @Schema({ timestamps: true })
@@ -31,6 +32,15 @@ export class User {
     trim: true,
   })
   email: string;
+
+  @Prop({ type: String, trim: true, default: null })
+  phone: string | null;
+
+  @Prop({ type: String, uppercase: true, default: 'USD' })
+  preferredCurrency: string;
+
+  @Prop({ type: Date, default: null })
+  termsAcceptedAt: Date | null;
 
   @Prop({
     required: true,
@@ -53,6 +63,27 @@ export class User {
     default: UserStatus.ACTIVE,
   })
   status: UserStatus;
+
+  @Prop({ type: Number, min: 0, default: 0 })
+  failedLoginAttempts: number;
+
+  @Prop({ type: Date, default: null })
+  lockUntil: Date | null;
+
+  @Prop({ type: String, default: null, select: false })
+  sessionId: string | null;
+
+  @Prop({ type: String, default: null, select: false })
+  refreshTokenHash: string | null;
+
+  @Prop({ type: Date, default: null })
+  lastActivityAt: Date | null;
+
+  @Prop({ type: Boolean, default: false })
+  mustChangePassword: boolean;
+
+  @Prop({ type: Date, default: null })
+  deactivatedAt: Date | null;
 
   @Prop({
     type: Types.ObjectId,

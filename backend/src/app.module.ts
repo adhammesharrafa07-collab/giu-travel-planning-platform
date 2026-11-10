@@ -21,6 +21,7 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module.js';
 import { FlightBookingsModule } from './flight-bookings/flight-bookings.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { RefundsModule } from './refunds/refunds.module.js';
+import { UploadsModule } from './uploads/uploads.module.js';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { RefundsModule } from './refunds/refunds.module.js';
     ReportsModule,
     PostsModule,
     CloudinaryModule,
+    UploadsModule,
     FlightBookingsModule,
     PaymentsModule,
     RefundsModule,
