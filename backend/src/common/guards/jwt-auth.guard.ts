@@ -14,6 +14,7 @@ export interface AuthenticatedUser {
   sub: string;
   email: string;
   role: string;
+  sid: string;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -39,14 +40,23 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     try {
-      const payload =
-        await this.jwtService.verifyAsync<AuthenticatedUser>(token);
+      const payload = await this.jwtService.verifyAsync<AuthenticatedUser & {
+        tokenType?: string;
+      }>(token);
 
-      const user = await this.usersService.findById(payload.sub);
+      if (!payload.sub || !payload.sid || payload.tokenType !== 'access') {
+        throw new UnauthorizedException('Invalid or expired token');
+      }
+
+      const user = await this.usersService.touchAuthSession(
+        payload.sub,
+        payload.sid,
+        30 * 60 * 1000,
+      );
 
       if (!user || user.status !== UserStatus.ACTIVE) {
         throw new UnauthorizedException(
-          'Your account is inactive or suspended.',
+          'Your session expired or your account is inactive or suspended.',
         );
       }
 
@@ -54,6 +64,7 @@ export class JwtAuthGuard implements CanActivate {
         sub: user._id.toString(),
         email: user.email,
         role: user.role,
+        sid: payload.sid,
       };
 
       return true;

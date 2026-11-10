@@ -3,14 +3,17 @@ import {
   Get,
   Patch,
   Body,
+  Delete,
   UseGuards,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { UsersService } from './users.service.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
+import { DeactivateAccountDto } from './dto/deactivate-account.dto.js';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -25,10 +28,20 @@ export class UsersController {
       throw new NotFoundException('User not found');
     }
 
-    const userObject = profile.toObject();
-    const { password, ...safeUser } = userObject;
-
-    return safeUser;
+    const userObject = profile.toObject() as typeof profile & { createdAt?: Date; updatedAt?: Date };
+    return {
+      id: profile._id.toString(),
+      name: profile.name,
+      email: profile.email,
+      phone: profile.phone ?? null,
+      preferredCurrency: profile.preferredCurrency ?? 'USD',
+      role: profile.role,
+      status: profile.status,
+      assignedAirline: profile.assignedAirline?.toString() ?? null,
+      assignedHotel: profile.assignedHotel?.toString() ?? null,
+      createdAt: userObject.createdAt,
+      updatedAt: userObject.updatedAt,
+    };
   }
 
   @Patch('me')
@@ -37,5 +50,16 @@ export class UsersController {
     @Body() updateProfileDto: UpdateProfileDto,
   ) {
     return this.usersService.updateProfile(user.sub, updateProfileDto);
+  }
+
+  @Delete('me')
+  deactivateMyAccount(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() confirmation: DeactivateAccountDto,
+  ) {
+    if (!confirmation.confirm) {
+      throw new BadRequestException('Account deactivation must be confirmed.');
+    }
+    return this.usersService.deactivateAccount(user.sub);
   }
 }

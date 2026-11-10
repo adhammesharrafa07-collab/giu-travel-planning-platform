@@ -1,4 +1,4 @@
-iata_code,name,city_id,country_code,time_zone
+﻿iata_code,name,city_id,country_code,time_zone
 CAI,Cairo International Airport,cairo,EG,Africa/Cairo
 DXB,Dubai International Airport,dubai,AE,Asia/Dubai
 LHR,Heathrow Airport,london,GB,Europe/London

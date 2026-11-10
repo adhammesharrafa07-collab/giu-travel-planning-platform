@@ -14,12 +14,14 @@ import { UserStatus } from '../../users/schemas/user.schema.js';
 describe('JwtAuthGuard', () => {
   let guard: JwtAuthGuard;
   let jwtService: { verifyAsync: ReturnType<typeof vi.fn> };
-  let usersService: { findById: ReturnType<typeof vi.fn> };
+  let usersService: { touchAuthSession: ReturnType<typeof vi.fn> };
 
   const payload = {
     sub: 'user-123',
     email: 'user@example.com',
     role: 'tourist',
+    sid: 'session-123',
+    tokenType: 'access',
   };
 
   const createContext = (token?: string) => {
@@ -43,7 +45,7 @@ describe('JwtAuthGuard', () => {
     };
 
     usersService = {
-      findById: vi.fn(),
+      touchAuthSession: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -59,7 +61,7 @@ describe('JwtAuthGuard', () => {
 
   it('allows an active user with a valid token', async () => {
     jwtService.verifyAsync.mockResolvedValue(payload);
-    usersService.findById.mockResolvedValue({
+    usersService.touchAuthSession.mockResolvedValue({
       _id: { toString: () => payload.sub },
       email: payload.email,
       role: payload.role,
@@ -74,14 +76,15 @@ describe('JwtAuthGuard', () => {
       sub: payload.sub,
       email: payload.email,
       role: payload.role,
+      sid: payload.sid,
     });
 
-    expect(usersService.findById).toHaveBeenCalledWith(payload.sub);
+    expect(usersService.touchAuthSession).toHaveBeenCalledWith(payload.sub, payload.sid, 30 * 60 * 1000);
   });
 
   it('rejects a suspended user with a valid token', async () => {
     jwtService.verifyAsync.mockResolvedValue(payload);
-    usersService.findById.mockResolvedValue({
+    usersService.touchAuthSession.mockResolvedValue({
       status: UserStatus.SUSPENDED,
     });
 
@@ -94,7 +97,7 @@ describe('JwtAuthGuard', () => {
 
   it('rejects a user who no longer exists', async () => {
     jwtService.verifyAsync.mockResolvedValue(payload);
-    usersService.findById.mockResolvedValue(null);
+    usersService.touchAuthSession.mockResolvedValue(null);
 
     const { context } = createContext('valid-token');
 

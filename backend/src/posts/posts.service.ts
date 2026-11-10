@@ -13,7 +13,7 @@ import { Comment } from './schemas/comment.schema.js';
 import { Like } from './schemas/like.schema.js';
 import { User, UserStatus } from '../users/schemas/user.schema.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
-import { CloudinaryService } from '../cloudinary/cloudinary.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
 
 export interface CreatePostInput {
   title: string;
@@ -50,7 +50,7 @@ export class PostsService {
     @InjectModel(User.name)
     private readonly userModel: Model<User>,
 
-    private readonly cloudinaryService: CloudinaryService,
+    private readonly uploadsService: UploadsService,
   ) {}
 
   async create(authorId: string, input: CreatePostInput): Promise<Post> {
@@ -311,7 +311,7 @@ export class PostsService {
     // Delete associated Cloudinary images when the post is deleted.
     for (const image of post.images) {
       if (image.publicId) {
-        await this.cloudinaryService.deleteImage(image.publicId);
+        await this.uploadsService.deleteImage(image.publicId);
       }
     }
 
@@ -359,14 +359,13 @@ export class PostsService {
       );
     }
 
-    const uploadedImage =
-      await this.cloudinaryService.uploadImage(file);
+    const uploadedImage = await this.uploadsService.saveImage(file);
 
     try {
       post.images.push(uploadedImage);
       await post.save();
     } catch (error) {
-      await this.cloudinaryService.deleteImage(
+      await this.uploadsService.deleteImage(
         uploadedImage.publicId,
       );
       throw error;
@@ -416,7 +415,7 @@ export class PostsService {
     }
 
     // Remove from the database only after Cloudinary deletion succeeds.
-    await this.cloudinaryService.deleteImage(publicId);
+    await this.uploadsService.deleteImage(publicId);
 
     post.images.splice(imageIndex, 1);
     await post.save();
@@ -631,7 +630,7 @@ export class PostsService {
 
         for (const image of post.images) {
           if (image.publicId) {
-            await this.cloudinaryService.deleteImage(image.publicId);
+            await this.uploadsService.deleteImage(image.publicId);
           }
         }
 

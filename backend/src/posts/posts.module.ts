@@ -13,13 +13,13 @@ import { Comment, CommentSchema } from './schemas/comment.schema.js';
 import { Like, LikeSchema } from './schemas/like.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 
-import { CloudinaryModule } from '../cloudinary/cloudinary.module.js';
+import { UploadsModule } from '../uploads/uploads.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 
 @Module({
   imports: [
-    CloudinaryModule,
+    UploadsModule,
     UsersModule,
     AuthModule,
     MongooseModule.forFeature([

@@ -1,9 +1,10 @@
 
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { v2 as cloudinary } from 'cloudinary';
+
 interface UploadedImageFile {
   buffer: Buffer;
 }
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { v2 as cloudinary } from 'cloudinary';
 
 @Injectable()
 export class CloudinaryService {
@@ -17,13 +18,14 @@ export class CloudinaryService {
   }
 
   async uploadImage(
-file: UploadedImageFile,
+    file: UploadedImageFile,
+    folder = 'travel-planning',
   ): Promise<{ imageUrl: string; publicId: string }> {
     try {
       const result = await new Promise<any>((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
           {
-            folder: 'travel-planning/posts',
+            folder,
             resource_type: 'image',
           },
           (error, result) => {

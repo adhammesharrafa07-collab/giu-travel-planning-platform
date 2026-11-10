@@ -20,8 +20,8 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
-    "seed:airports": "node --use-system-ca --env-file=.env scripts/seed-airports.mjs",
-    "seed:airports:check": "node scripts/seed-airports.mjs --dry-run"
+    "seed": "node --use-system-ca --env-file=.env scripts/seed.mjs",
+    "seed:check": "node scripts/seed.mjs --dry-run"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
