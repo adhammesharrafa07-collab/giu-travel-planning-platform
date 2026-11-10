@@ -92,6 +92,26 @@ export class AuthService {
     };
   }
 
+  async getMe(userId: string) {
+    const user = await this.usersService.findById(userId);
+
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      throw new UnauthorizedException('Your account is inactive or suspended.');
+    }
+
+    return {
+      user: {
+        id: user._id.toString(),
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        assignedAirline: user.assignedAirline?.toString() ?? null,
+        assignedHotel: user.assignedHotel?.toString() ?? null,
+      },
+    };
+  }
+
   async changePassword(
     userId: string,
     changePasswordDto: ChangePasswordDto,
