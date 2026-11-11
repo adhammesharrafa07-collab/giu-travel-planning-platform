@@ -1,4 +1,3 @@
-
 import { JwtModule } from '@nestjs/jwt';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -23,6 +22,7 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { RefundsModule } from './refunds/refunds.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { HotelsModule } from './hotels/hotels.module.js';
+import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
 
 @Module({
   imports: [
@@ -81,6 +81,7 @@ import { HotelsModule } from './hotels/hotels.module.js';
     PaymentsModule,
     RefundsModule,
     HotelsModule,
+    HotelBookingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
