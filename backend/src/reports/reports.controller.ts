@@ -49,8 +49,8 @@ export class ReportsController {
 
   @Get()
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
-  @ApiOperation({ summary: 'List reports for moderators and admins' })
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'List reports for administrators' })
   @ApiQuery({
     name: 'status',
     required: false,
@@ -62,7 +62,7 @@ export class ReportsController {
 
   @Get(':id')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Get a report by ID' })
   findOne(@Param('id') id: string) {
     return this.reportsService.findOne(id);
@@ -70,7 +70,7 @@ export class ReportsController {
 
   @Patch(':id/review')
   @UseGuards(RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Review a report' })
   review(
     @Param('id') id: string,

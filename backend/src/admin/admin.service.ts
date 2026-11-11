@@ -136,7 +136,7 @@ export class AdminService {
     });
 
     const userObject = user.toObject();
-    const { password, ...safeUser } = userObject;
+    const { password: _password, ...safeUser } = userObject;
 
     return safeUser;
   }
@@ -293,12 +293,19 @@ export class AdminService {
         })),
       )
       .sort((left, right) => {
-        const leftDate = new Date(
-          String((left as Record<string, unknown>).createdAt ?? 0),
-        ).getTime();
-        const rightDate = new Date(
-          String((right as Record<string, unknown>).createdAt ?? 0),
-        ).getTime();
+        const toTimestamp = (value: unknown) => {
+          if (value instanceof Date) return value.getTime();
+          if (typeof value === 'string' || typeof value === 'number') {
+            return new Date(value).getTime();
+          }
+          return 0;
+        };
+        const leftDate = toTimestamp(
+          (left as Record<string, unknown>).createdAt,
+        );
+        const rightDate = toTimestamp(
+          (right as Record<string, unknown>).createdAt,
+        );
         return rightDate - leftDate;
       })
       .slice(skip, skip + limit);
@@ -321,7 +328,10 @@ export class AdminService {
     providerId: string,
     isActive: boolean,
   ) {
-    if (!Types.ObjectId.isValid(adminId) || !Types.ObjectId.isValid(providerId)) {
+    if (
+      !Types.ObjectId.isValid(adminId) ||
+      !Types.ObjectId.isValid(providerId)
+    ) {
       throw new BadRequestException('Invalid admin or provider ID');
     }
     if (type !== 'airline' && type !== 'hotel') {
