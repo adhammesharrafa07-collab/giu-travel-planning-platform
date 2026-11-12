@@ -26,13 +26,13 @@ import { ReportsService } from './reports.service.js';
 @ApiTags('Admin Reports')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR, UserRole.HOTEL_MODERATOR)
+@Roles(UserRole.ADMIN)
 @Controller('admin/reports')
 export class AdminReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List reports for admins and moderators' })
+  @ApiOperation({ summary: 'List reports for administrators' })
   @ApiQuery({ name: 'status', required: false, enum: ReportStatus })
   findAll(@Query('status') status?: ReportStatus) {
     return this.reportsService.findAll(status);
