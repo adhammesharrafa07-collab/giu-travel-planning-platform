@@ -22,6 +22,7 @@ import { FlightBookingsModule } from './flight-bookings/flight-bookings.module.j
 import { PaymentsModule } from './payments/payments.module.js';
 import { RefundsModule } from './refunds/refunds.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
+import { HotelsModule } from './hotels/hotels.module.js';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
     FlightBookingsModule,
     PaymentsModule,
     RefundsModule,
+    HotelsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
