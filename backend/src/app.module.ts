@@ -23,6 +23,7 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { RefundsModule } from './refunds/refunds.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { HotelsModule } from './hotels/hotels.module.js';
+import { ItinerariesModule } from './itineraries/itineraries.module.js';
 
 @Module({
   imports: [
@@ -81,6 +82,7 @@ import { HotelsModule } from './hotels/hotels.module.js';
     PaymentsModule,
     RefundsModule,
     HotelsModule,
+    ItinerariesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

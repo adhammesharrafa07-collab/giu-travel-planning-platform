@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Member 8: isolated integration tests",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--use-system-ca", "--test"],
+      "program": "${workspaceFolder}/backend/scripts/member8.test.mjs",
+      "cwd": "${workspaceFolder}/backend",
+      "console": "internalConsole",
+      "outputCapture": "std",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Member 8: local Swagger sandbox",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--use-system-ca"],
+      "program": "${workspaceFolder}/backend/scripts/member8-local.mjs",
+      "cwd": "${workspaceFolder}/backend",
+      "console": "internalConsole",
+      "outputCapture": "std",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ]
+}

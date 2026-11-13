@@ -1,6 +1,14 @@
 AI usage log
 ============
 
+Date: 2026-11-13
+Student: Member 8 (student name to be filled by the contributor)
+Tool: OpenAI Codex
+Related requirements: ITN-01, ITN-03, ITN-05, ITN-07, ITN-08, ITN-10, ITN-12, ITN-14, ITN-16, ITN-18, ITN-20, ITN-21, ITN-25, ITN-26, GEN-08
+Prompt: Read Member 8 carefully and explain the implementation plan without starting. Follow-up: start implementing Member 8 on its own branch, test in VS Code and Swagger, and do not push to GitHub.
+How the output was used: Compared the supplied backend guide and project description with the repository. Implemented the mandatory itinerary endpoints, aggregate schemas, validation/ownership, ordered days, activities/images through the shared upload service, daily/intercity budgets, FXRatesAPI conversion, public/private access, independent cloning and existing hotel/flight search integration. Added isolated real-MongoDB HTTP tests, FX unit tests, Swagger response DTOs, local VS Code launch configurations and setup/API documentation. The official Excel workbook was not supplied; numerical business limits and the documented contextual-search/transport assumptions require checking against it. Cloudinary storage and FX snapshots are mocked in automated integration tests; live Swagger verification is separate. The contributor must review and understand the implementation before submission.
+
+
 Date: 2026-11-06
 Student: Member 3
 Tool: ChatGPT / OpenAI Codex
@@ -9,3 +17,5 @@ Related requirements: FLT-01 to FLT-18, FLT-29, airport reference data and IANA 
 Prompt: Compare Member 3's work with the project descriptions, complete missing assigned work, and test the backend in VS Code and Swagger.
 
 How the output was used: Reviewed the flight, airline, airport, booking-coordination, and refund integration code; added official airport reference data and an idempotent seed script; documented environment setup and API use; validated the seed dry-run, built the backend, and ran 32 tests. Live Swagger verification was attempted but could not complete because all Atlas servers reset the backend connection during startup. The student remains responsible for reviewing and understanding all submitted code.
+
+Verification: production build and full TypeScript check passed; 84 unit tests and 13 isolated real-MongoDB HTTP tests passed. The 13 integration tests also passed through VS Code's debugger. Swagger login/create/day/budget operations returned successful responses, and live FXRatesAPI conversion returned 200. Three pre-existing test-only TypeScript annotations were corrected in admin/flights/payments specs; their runtime behavior was unchanged. No GitHub push was performed.
