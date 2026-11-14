@@ -8,12 +8,14 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { Connection, Model, Types } from 'mongoose';
+import { Types } from 'mongoose';
+import type { Connection, Model } from 'mongoose';
 import { HotelsService } from '../hotels/hotels.service.js';
 import { Room } from '../hotels/schemas/room.schema.js';
 import { parseHotelDate } from '../hotels/utils/hotel-availability.util.js';
 import { UsersService } from '../users/users.service.js';
 import { UserRole } from '../users/schemas/user.schema.js';
+import { FLIGHT_HOLD_DURATION_MS } from '../flight-bookings/flight-bookings.constants.js';
 import {
   HotelBooking,
   HotelBookingStatus,
@@ -82,13 +84,12 @@ export class HotelBookingsService {
     },
     ownerId: string,
   ) {
-    const minutes = Number(
-      this.config.get<string>('HOTEL_BOOKING_HOLD_MINUTES'),
-    );
-    if (!Number.isFinite(minutes) || minutes <= 0)
-      throw new ServiceUnavailableException(
-        'Hotel booking hold duration is not configured',
-      );
+    const configuredMinutes = this.config.get<string>('HOTEL_BOOKING_HOLD_MINUTES');
+    const holdDurationMs = configuredMinutes === undefined
+      ? FLIGHT_HOLD_DURATION_MS
+      : Number(configuredMinutes) * 60_000;
+    if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0)
+      throw new ServiceUnavailableException('Hotel booking hold duration is invalid');
     if (!dto.policyAccepted)
       throw new BadRequestException(
         'Hotel cancellation policy must be accepted',
@@ -98,6 +99,7 @@ export class HotelBookingsService {
     if (checkOut <= checkIn)
       throw new BadRequestException('Check-out must be after check-in');
     const hotel = await this.hotels.getHotelById(dto.hotelId),
+      currency = await this.hotels.getBookingCurrency(dto.hotelId),
       ids = dto.roomIds.map((x) => this.oid(x, 'room'));
     const rooms = await this.rooms
       .find({ _id: { $in: ids }, hotelId: hotel._id, isActive: true })
@@ -110,18 +112,20 @@ export class HotelBookingsService {
       throw new BadRequestException(
         'Selected rooms do not have enough capacity',
       );
-    for (const room of rooms)
-      if (
-        !(await this.hotels.isRoomAvailable(
-          String(room._id),
-          checkIn,
-          checkOut,
-        ))
-      )
-        throw new ConflictException('A selected room is unavailable');
     await this.expire();
-    const nights = (checkOut.getTime() - checkIn.getTime()) / 86400000,
-      s = await this.connection.startSession();
+    for (const room of rooms)
+      if (!(await this.hotels.isRoomAvailable(String(room._id), checkIn, checkOut)))
+        throw new ConflictException('A selected room is unavailable');
+    const roomQuotes = await Promise.all(rooms.map(async (room) => ({
+      room,
+      nightlyPrices: await this.hotels.getRoomNightlyPrices(String(room._id), checkIn, checkOut),
+    })));
+    const quotedTotal = roomQuotes.reduce(
+      (sum, quote) => sum + quote.nightlyPrices.reduce((roomTotal, price) => roomTotal + price, 0),
+      0,
+    );
+    const holdExpiresAt = new Date(Date.now() + holdDurationMs);
+    const s = await this.connection.startSession();
     let booking: any;
     try {
       await s.withTransaction(async () => {
@@ -130,30 +134,29 @@ export class HotelBookingsService {
             {
               ownerId: this.oid(ownerId, 'user'),
               hotelId: hotel._id,
-              rooms: rooms.map((r) => ({
-                roomId: r._id,
-                roomType: r.roomType,
-                pricePerNight: r.pricePerNight,
+              rooms: roomQuotes.map(({ room, nightlyPrices }) => ({
+                roomId: room._id,
+                roomType: room.roomType,
+                pricePerNight: room.pricePerNight,
+                nightlyPrices,
               })),
               checkIn,
               checkOut,
               guests: dto.guests,
-              quotedTotal: rooms.reduce(
-                (n, r) => n + r.pricePerNight * nights,
-                0,
-              ),
-              currency: null,
+              quotedTotal,
+              currency,
               policyAccepted: true,
               policyAcceptedAt: new Date(),
               cancellationPolicySnapshot:
                 hotel.policies?.cancellationPolicy ?? '',
               status: HotelBookingStatus.HELD,
-              holdExpiresAt: new Date(Date.now() + minutes * 60000),
+              holdExpiresAt,
             },
           ],
           { session: s },
         );
         booking = rows[0];
+        const lockHoldExpiresAt = booking.holdExpiresAt;
         const locks = [];
         for (const room of rooms)
           for (let t = checkIn.getTime(); t < checkOut.getTime(); t += 86400000)
@@ -161,6 +164,7 @@ export class HotelBookingsService {
               roomId: room._id,
               date: new Date(t),
               bookingId: booking._id,
+              holdExpiresAt: lockHoldExpiresAt,
             });
         await this.locks.insertMany(locks, { session: s, ordered: true });
       });
@@ -188,6 +192,16 @@ export class HotelBookingsService {
     } else if (user.role !== UserRole.ADMIN)
       throw new ForbiddenException('Booking access is not permitted');
     return this.bookings.find(filter).sort({ createdAt: -1 }).exec();
+  }
+  async getBookingForPayment(id: string, ownerId: string) {
+    const booking = await this.bookings.findOne({
+      _id: this.oid(id, 'booking'), ownerId: this.oid(ownerId, 'user'),
+    }).exec();
+    if (!booking) throw new NotFoundException('Hotel booking not found');
+    if (booking.status !== HotelBookingStatus.HELD || booking.holdExpiresAt <= new Date())
+      throw new ConflictException('Booking hold has expired or is no longer payable');
+    if (!booking.policyAccepted) throw new ConflictException('Accept the hotel policy before payment');
+    return booking;
   }
   async findOne(id: string, user: { sub: string; role: string }) {
     await this.expire();
@@ -268,10 +282,35 @@ export class HotelBookingsService {
           .exec();
         if (!result)
           throw new ConflictException('Only an active hold can be confirmed');
+        await this.locks
+          .updateMany(
+            { bookingId: result._id },
+            { $set: { holdExpiresAt: null } },
+            { session: s },
+          )
+          .exec();
       });
       return result;
     } finally {
       await s.endSession();
     }
   }
+
+  async markRefundedCancelled(id: string) {
+    const s = await this.connection.startSession();
+    try {
+      await s.withTransaction(async () => {
+        const bookingId = this.oid(id, 'booking');
+        await this.bookings.updateOne(
+          { _id: bookingId, status: HotelBookingStatus.CONFIRMED },
+          { $set: { status: HotelBookingStatus.CANCELLED, cancelledAt: new Date() } },
+          { session: s },
+        ).exec();
+        await this.locks.deleteMany({ bookingId }, { session: s }).exec();
+      });
+    } finally {
+      await s.endSession();
+    }
+  }
+
 }

@@ -16,6 +16,7 @@ export class HotelBooking {
     roomId: Types.ObjectId;
     roomType: string;
     pricePerNight: number;
+    nightlyPrices: number[];
   }>;
   @Prop({ type: Date, required: true }) checkIn: Date;
   @Prop({ type: Date, required: true }) checkOut: Date;
@@ -46,6 +47,8 @@ export class HotelRoomNightLock {
   @Prop({ type: Date, required: true }) date: Date;
   @Prop({ type: Types.ObjectId, ref: 'HotelBooking', required: true })
   bookingId: Types.ObjectId;
+  @Prop({ type: Date, default: null, index: true })
+  holdExpiresAt: Date | null;
 }
 export const HotelRoomNightLockSchema =
   SchemaFactory.createForClass(HotelRoomNightLock);
