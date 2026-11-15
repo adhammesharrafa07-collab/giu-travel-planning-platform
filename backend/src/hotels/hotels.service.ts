@@ -279,6 +279,39 @@ export class HotelsService {
     return !unavailable;
   }
 
+  /** Currency used by hotel bookings until the hotel catalog carries a per-hotel currency. */
+  async getBookingCurrency(hotelId: string): Promise<string> {
+    await this.getHotelById(hotelId);
+    return 'USD';
+  }
+
+  /** Returns one nightly price per date, applying dated inventory overrides. */
+  async getRoomNightlyPrices(
+    roomId: string,
+    checkIn: Date,
+    checkOut: Date,
+  ): Promise<number[]> {
+    const roomObjectId = this.objectId(roomId, 'room');
+    if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime()) || checkOut <= checkIn) {
+      throw new BadRequestException('Check-out must be after check-in');
+    }
+    const room = await this.roomModel.findOne({ _id: roomObjectId, isActive: true }).exec();
+    if (!room) throw new NotFoundException('Room not found');
+    const start = new Date(Date.UTC(checkIn.getUTCFullYear(), checkIn.getUTCMonth(), checkIn.getUTCDate()));
+    const end = new Date(Date.UTC(checkOut.getUTCFullYear(), checkOut.getUTCMonth(), checkOut.getUTCDate()));
+    const availability = await this.availabilityModel
+      .find({ roomId: roomObjectId, date: { $gte: start, $lt: end } })
+      .lean()
+      .exec();
+    const overrides = new Map(availability.map((entry) => [entry.date.toISOString().slice(0, 10), entry.priceOverride]));
+    const prices: number[] = [];
+    for (let date = start; date < end; date = new Date(date.getTime() + 86_400_000)) {
+      const override = overrides.get(date.toISOString().slice(0, 10));
+      prices.push(typeof override === 'number' ? override : room.pricePerNight);
+    }
+    return prices;
+  }
+
   async getAvailableRooms(hotelId: string, dto: SearchHotelsDto) {
     const hotel = await this.getHotelById(hotelId);
     if (!dto.checkIn || !dto.checkOut)
