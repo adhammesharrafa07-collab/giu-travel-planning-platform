@@ -33,8 +33,9 @@ export class User {
   password: string;
 
   @Prop({
+    type: String,
     required: true,
-    enum: UserRole,
+    enum: Object.values(UserRole),
     default: UserRole.TOURIST,
   })
   role: UserRole;
