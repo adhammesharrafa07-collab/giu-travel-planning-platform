@@ -1,8 +1,8 @@
-
 import { JwtModule } from '@nestjs/jwt';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
+import { setServers } from 'node:dns';
 
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -24,6 +24,7 @@ import { RefundsModule } from './refunds/refunds.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { HotelsModule } from './hotels/hotels.module.js';
 import { ItinerariesModule } from './itineraries/itineraries.module.js';
+import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
 
 @Module({
   imports: [
@@ -46,24 +47,33 @@ import { ItinerariesModule } from './itineraries/itineraries.module.js';
     MongooseModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        uri: configService.getOrThrow<string>('MONGODB_URI'),
-        connectionFactory: (connection) => {
-          connection.on('connected', () => {
-            console.log('Successfully connected to MongoDB Atlas');
-          });
+      useFactory: (configService: ConfigService) => {
+        const dnsServers = configService
+          .get<string>('MONGODB_DNS_SERVERS')
+          ?.split(',')
+          .map((server) => server.trim())
+          .filter(Boolean);
+        if (dnsServers?.length) setServers(dnsServers);
 
-          connection.on('error', (error: Error) => {
-            console.error('MongoDB connection error:', error.message);
-          });
+        return {
+          uri: configService.getOrThrow<string>('MONGODB_URI'),
+          connectionFactory: (connection) => {
+            connection.on('connected', () => {
+              console.log('Successfully connected to MongoDB Atlas');
+            });
 
-          connection.on('disconnected', () => {
-            console.log('MongoDB disconnected');
-          });
+            connection.on('error', (error: Error) => {
+              console.error('MongoDB connection error:', error.message);
+            });
 
-          return connection;
-        },
-      }),
+            connection.on('disconnected', () => {
+              console.log('MongoDB disconnected');
+            });
+
+            return connection;
+          },
+        };
+      },
     }),
 
     AuthModule,
@@ -83,6 +93,7 @@ import { ItinerariesModule } from './itineraries/itineraries.module.js';
     RefundsModule,
     HotelsModule,
     ItinerariesModule,
+    HotelBookingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
