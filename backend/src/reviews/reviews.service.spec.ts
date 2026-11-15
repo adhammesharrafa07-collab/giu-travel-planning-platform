@@ -1,4 +1,8 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Model, Types } from 'mongoose';
 
 import type {
@@ -63,13 +67,22 @@ class FakeReviewModel {
   }
 
   static find() {
+    let offset = 0;
+    let count = FakeReviewModel.reviews.length;
     return {
       sort: () => ({
-        skip: () => ({
-          limit: () => ({
-            exec: async () => FakeReviewModel.reviews,
-          }),
-        }),
+        skip: (value: number) => {
+          offset = value;
+          return {
+            limit: (limit: number) => {
+              count = limit;
+              return {
+                exec: async () =>
+                  FakeReviewModel.reviews.slice(offset, offset + count),
+              };
+            },
+          };
+        },
       }),
     };
   }
@@ -126,6 +139,16 @@ describe('ReviewsService', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('rejects comments that are blank after trimming', async () => {
+    await expect(
+      service.create(
+        bookingId,
+        { sub: userId, email: 'user@example.com', role: 'tourist' },
+        { rating: 5, comment: '   ' },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('rejects an already reviewed booking', async () => {
     FakeReviewModel.existingReview = new FakeReviewDocument();
 
@@ -154,17 +177,22 @@ describe('ReviewsService', () => {
   });
 
   it('lists hotel reviews with pagination metadata', async () => {
-    FakeReviewModel.reviews = [new FakeReviewDocument()];
+    const first = new FakeReviewDocument();
+    first.comment = 'First';
+    const second = new FakeReviewDocument();
+    second.comment = 'Second';
+    FakeReviewModel.reviews = [first, second];
     const query: ReviewListDto = { page: 2, limit: 1, sort: 'newest' };
 
     const result = await service.listByHotel(hotelId, query);
 
     expect(result.data).toHaveLength(1);
+    expect(result.data[0].comment).toBe('Second');
     expect(result.pagination).toEqual({
       page: 2,
       limit: 1,
-      total: 1,
-      pages: 1,
+      total: 2,
+      pages: 2,
     });
   });
 });

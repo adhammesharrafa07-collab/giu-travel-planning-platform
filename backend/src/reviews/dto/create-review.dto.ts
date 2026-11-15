@@ -6,6 +6,7 @@ import {
   Length,
   Max,
   Min,
+  Matches,
 } from 'class-validator';
 
 export class CreateReviewDto {
@@ -19,5 +20,6 @@ export class CreateReviewDto {
   @IsString()
   @IsNotEmpty()
   @Length(1, 2000)
+  @Matches(/\S/, { message: 'comment must contain non-whitespace characters' })
   comment: string;
 }

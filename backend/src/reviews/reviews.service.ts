@@ -52,12 +52,16 @@ export class ReviewsService {
     }
 
     try {
+      const comment = dto.comment.trim();
+      if (!comment) {
+        throw new BadRequestException('Review comment cannot be blank');
+      }
       return await new this.reviewModel({
         bookingId: new Types.ObjectId(bookingId),
         hotelId: new Types.ObjectId(eligibility.hotelId),
         authorId: new Types.ObjectId(user.sub),
         rating: dto.rating,
-        comment: dto.comment.trim(),
+        comment,
       }).save();
     } catch (error: unknown) {
       if (this.isDuplicateKeyError(error)) {
@@ -83,7 +87,11 @@ export class ReviewsService {
       review.rating = dto.rating;
     }
     if (dto.comment !== undefined) {
-      review.comment = dto.comment.trim();
+      const comment = dto.comment.trim();
+      if (!comment) {
+        throw new BadRequestException('Review comment cannot be blank');
+      }
+      review.comment = comment;
     }
 
     return review.save();
@@ -163,9 +171,7 @@ export class ReviewsService {
     }
   }
 
-  private getSort(
-    sort: ReviewListDto['sort'],
-  ): Record<string, 1 | -1> {
+  private getSort(sort: ReviewListDto['sort']): Record<string, 1 | -1> {
     switch (sort) {
       case 'oldest':
         return { createdAt: 1 };

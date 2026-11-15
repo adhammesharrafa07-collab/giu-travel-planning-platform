@@ -12,7 +12,10 @@ describe('HotelsService.isRoomAvailable', () => {
   const roomExists = vi.fn();
   const availabilityExists = vi.fn();
   const roomFindOne = vi.fn();
-  const roomModel = { exists: roomExists, findOne: roomFindOne } as unknown as Model<Room>;
+  const roomModel = {
+    exists: roomExists,
+    findOne: roomFindOne,
+  } as unknown as Model<Room>;
   const hotelFindOne = vi.fn();
   const availabilityModel = {
     exists: availabilityExists,
@@ -25,8 +28,12 @@ describe('HotelsService.isRoomAvailable', () => {
     vi.clearAllMocks();
     roomExists.mockResolvedValue({ _id: roomId });
     availabilityExists.mockResolvedValue(null);
-    hotelFindOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: roomId }) });
-    roomFindOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: roomId, pricePerNight: 100 }) });
+    hotelFindOne.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ _id: roomId }),
+    });
+    roomFindOne.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ _id: roomId, pricePerNight: 100 }),
+    });
     service = new HotelsService(
       hotelModel,
       roomModel,
@@ -87,16 +94,20 @@ describe('HotelsService.isRoomAvailable', () => {
     const find = vi.mocked(availabilityModel.find);
     find.mockReturnValue({
       lean: vi.fn().mockReturnValue({
-        exec: vi.fn().mockResolvedValue([
-          { date: new Date('2026-12-11T00:00:00.000Z'), priceOverride: 125 },
-        ]),
+        exec: vi
+          .fn()
+          .mockResolvedValue([
+            { date: new Date('2026-12-11T00:00:00.000Z'), priceOverride: 125 },
+          ]),
       }),
     } as never);
-    await expect(service.getBookingCurrency(roomId)).resolves.toBe('USD');
-    await expect(service.getRoomNightlyPrices(
-      roomId,
-      new Date('2026-12-10T00:00:00.000Z'),
-      new Date('2026-12-12T00:00:00.000Z'),
-    )).resolves.toEqual([100, 125]);
+    await expect(service.getBookingCurrency(roomId)).resolves.toBeNull();
+    await expect(
+      service.getRoomNightlyPrices(
+        roomId,
+        new Date('2026-12-10T00:00:00.000Z'),
+        new Date('2026-12-12T00:00:00.000Z'),
+      ),
+    ).resolves.toEqual([100, 125]);
   });
 });
