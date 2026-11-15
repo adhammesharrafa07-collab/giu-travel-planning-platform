@@ -1,0 +1,197 @@
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  OmitType,
+  PartialType,
+} from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsMongoId,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import { BudgetCategory, Visibility } from '../schemas/itinerary.schema.js';
+import { SearchHotelsDto } from '../../hotels/dto/search-hotels.dto.js';
+import { SearchFlightsDto } from '../../flights/dto/search-flights.dto.js';
+
+export class CreateItineraryDto {
+  @ApiProperty({ example: 'Egypt winter trip' })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  title: string;
+  @ApiProperty({ example: 'EG', description: 'Official Countries.csv code' })
+  @IsString()
+  @Matches(/^[A-Z]{2}$/)
+  countryCode: string;
+  @ApiProperty({ example: '2026-12-15' })
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  startDate: string;
+  @ApiPropertyOptional({ enum: Visibility, default: Visibility.PRIVATE })
+  @IsOptional()
+  @IsEnum(Visibility)
+  visibility?: Visibility;
+}
+export class UpdateItineraryDto extends PartialType(CreateItineraryDto) {}
+export class CreateDayDto {
+  @ApiProperty({ example: 'cairo' }) @IsString() @IsNotEmpty() cityId: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+}
+export class UpdateDayDto extends PartialType(CreateDayDto) {}
+export class ReorderDaysDto {
+  @ApiProperty({
+    type: [String],
+    description: 'Every current day ID exactly once, in the desired order',
+  })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsMongoId({ each: true })
+  dayIds: string[];
+}
+export class CreateActivityDto {
+  @ApiProperty({ example: 'Visit the Egyptian Museum' })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  title: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Official Attractions.csv identifier; must belong to this day city',
+  })
+  @IsOptional()
+  @IsString()
+  attractionId?: string | null;
+  @ApiPropertyOptional({ example: '09:30', nullable: true })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  time?: string | null;
+}
+export class UpdateActivityDto extends PartialType(CreateActivityDto) {}
+export class CreateBudgetDto {
+  @ApiProperty({ enum: BudgetCategory })
+  @IsEnum(BudgetCategory)
+  category: BudgetCategory;
+  @ApiProperty({ example: 'Lunch' })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/)
+  description: string;
+  @ApiProperty({
+    example: 250,
+    minimum: 0,
+    description:
+      'Up to 6 decimal places; totals rounded to the display currency precision',
+  })
+  @IsNumber({ maxDecimalPlaces: 6 })
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER / 1_000_000)
+  amount: number;
+  @ApiProperty({ example: 'EGP' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.toUpperCase() : value,
+  )
+  @Matches(/^[A-Z]{3}$/)
+  currency: string;
+}
+export class UpdateBudgetDto extends PartialType(CreateBudgetDto) {}
+export class CreateTransportDto extends OmitType(CreateBudgetDto, [
+  'category',
+] as const) {
+  @ApiProperty({ description: 'Earlier day in a different city' })
+  @IsMongoId()
+  fromDayId: string;
+  @ApiProperty({ description: 'Later day in a different city' })
+  @IsMongoId()
+  toDayId: string;
+}
+export class UpdateTransportDto extends PartialType(CreateTransportDto) {}
+export class BudgetSummaryQueryDto {
+  @ApiPropertyOptional({
+    example: 'USD',
+    description: 'Defaults to the itinerary country currency',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.toUpperCase() : value,
+  )
+  @Matches(/^[A-Z]{3}$/)
+  currency?: string;
+}
+export class ItineraryListQueryDto {
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page = 1;
+  @ApiPropertyOptional({ default: 10, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 10;
+  @ApiPropertyOptional({ description: 'Literal title substring' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+  @ApiPropertyOptional({ example: 'EG' })
+  @IsOptional()
+  @Matches(/^[A-Z]{2}$/)
+  countryCode?: string;
+  @ApiPropertyOptional({ example: 'cairo' })
+  @IsOptional()
+  @IsString()
+  cityId?: string;
+  @ApiPropertyOptional({
+    enum: ['createdAt', 'startDate', 'title'],
+    default: 'createdAt',
+  })
+  @IsOptional()
+  @IsEnum({ createdAt: 'createdAt', startDate: 'startDate', title: 'title' })
+  sortBy = 'createdAt';
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' })
+  @IsOptional()
+  @IsEnum({ asc: 'asc', desc: 'desc' })
+  sortOrder = 'desc';
+}
+export class ItineraryHotelQueryDto extends OmitType(SearchHotelsDto, [
+  'destination',
+  'checkIn',
+  'checkOut',
+] as const) {
+  @ApiProperty({
+    description: 'Selects the consecutive city stay containing this day',
+  })
+  @IsMongoId()
+  dayId: string;
+}
+export class ItineraryFlightQueryDto extends OmitType(SearchFlightsDto, [
+  'departureDate',
+  'returnDate',
+] as const) {
+  @ApiProperty({ description: 'Earlier itinerary day; determines origin city' })
+  @IsMongoId()
+  fromDayId: string;
+  @ApiProperty({
+    description:
+      'Later itinerary day; determines destination city and departure date',
+  })
+  @IsMongoId()
+  toDayId: string;
+}

@@ -20,6 +20,9 @@ npm-debug.log*
 
 # IDE settings
 .vscode/
+!.vscode/
+.vscode/*
+!.vscode/launch.json
 .idea/
 # TypeScript build cache
 *.tsbuildinfo

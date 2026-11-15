@@ -46,7 +46,7 @@ describe('AdminService provider status', () => {
     };
     auditLogs = { log: vi.fn().mockResolvedValue(undefined) };
     notifications = { notify: vi.fn().mockResolvedValue(undefined) };
-    collections = new Map([
+    collections = new Map<string, unknown>([
       ['airlines', providerCollection],
       ['flights', flightCollection],
       ['flightbookings', flightBookingCollection],

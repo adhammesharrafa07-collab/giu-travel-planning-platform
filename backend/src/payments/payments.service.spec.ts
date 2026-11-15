@@ -47,7 +47,7 @@ describe('PaymentsService Stripe webhook verification', () => {
     service = module.get<PaymentsService>(PaymentsService);
   });
 
-  function signedEvent(type = 'unknown.event', object = { id: 'obj_test_1' }) {
+  function signedEvent(type = 'unknown.event', object: { id: string; status?: string; metadata?: Record<string, string> } = { id: 'obj_test_1' }) {
     const payload = Buffer.from(JSON.stringify({ id: 'evt_test_1', type, data: { object } }));
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac('sha256', secret).update(`${timestamp}.`).update(payload).digest('hex');

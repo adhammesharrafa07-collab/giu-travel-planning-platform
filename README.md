@@ -33,3 +33,11 @@ The seed is idempotent, matches airports by IATA code to preserve existing Objec
     cd backend
     npm run build
     npm test
+
+## Member 8: itineraries and budgeting
+
+All 26 mandatory itinerary/activity/budget/sharing/search routes are described in [the Member 8 API guide](backend/docs/api/itineraries.md), including Swagger walkthrough, integration contracts and assumptions pending the official Excel workbook. Optional booking attachments and PDF export are excluded.
+
+From `backend`, run `npm run test:member8` for isolated MongoDB HTTP integration tests. Run `npm run start:member8-local` for a disposable local API at http://localhost:3008/api/docs without touching the team database. Official references are seeded automatically. Live FX conversion uses FXRatesAPI; real uploads require Cloudinary credentials. The normal team application still uses `npm run start:dev` and the configured MongoDB Atlas URI.
+
+VS Code includes launch configurations for the isolated integration tests and local Swagger sandbox; build the backend first. Set `FXRATES_API_KEY` in backend `.env` if your provider plan requires a key. Never commit `.env` or credentials.

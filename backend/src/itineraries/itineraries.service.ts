@@ -1,0 +1,757 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types, Error as MongooseError } from 'mongoose';
+import { Decimal } from 'decimal.js';
+import {
+  Itinerary,
+  ItineraryDocument,
+  ItineraryDay,
+  Activity,
+  ActivityImage,
+  BudgetEntry,
+  TransportCost,
+  Visibility,
+  BudgetCategory,
+} from './schemas/itinerary.schema.js';
+import {
+  CreateItineraryDto,
+  UpdateItineraryDto,
+  CreateDayDto,
+  UpdateDayDto,
+  CreateActivityDto,
+  UpdateActivityDto,
+  CreateBudgetDto,
+  UpdateBudgetDto,
+  CreateTransportDto,
+  UpdateTransportDto,
+  ItineraryListQueryDto,
+  ItineraryHotelQueryDto,
+  ItineraryFlightQueryDto,
+} from './dto/itinerary.dto.js';
+import { ItineraryReferenceService } from './itinerary-reference.service.js';
+import { ExchangeRateService } from '../exchange-rates/exchange-rates.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
+import type { UploadedImageFile } from '../uploads/uploads.service.js';
+import { HotelsService } from '../hotels/hotels.service.js';
+import { FlightsService } from '../flights/flights.service.js';
+import { SearchHotelsDto } from '../hotels/dto/search-hotels.dto.js';
+import { SearchFlightsDto } from '../flights/dto/search-flights.dto.js';
+
+export function dateAt(startDate: string, offset: number): string {
+  const date = new Date(`${startDate}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+@Injectable()
+export class ItinerariesService {
+  private readonly logger = new Logger(ItinerariesService.name);
+  constructor(
+    @InjectModel(Itinerary.name) private readonly model: Model<Itinerary>,
+    private readonly reference: ItineraryReferenceService,
+    private readonly exchange: ExchangeRateService,
+    private readonly uploads: UploadsService,
+    private readonly hotels: HotelsService,
+    private readonly flights: FlightsService,
+  ) {}
+
+  private id(id: string) {
+    if (!Types.ObjectId.isValid(id))
+      throw new BadRequestException('Invalid resource ID');
+    return new Types.ObjectId(id);
+  }
+  private async owned(id: string, ownerId: string) {
+    const doc = await this.model.findById(this.id(id)).exec();
+    if (!doc) throw new NotFoundException('Itinerary not found');
+    if (String(doc.ownerId) !== ownerId)
+      throw new ForbiddenException(
+        'Only the itinerary owner may access this resource',
+      );
+    return doc;
+  }
+  private async child(id: string, ownerId: string, path: string) {
+    const doc = await this.model.findOne({ [path]: this.id(id) }).exec();
+    if (!doc) throw new NotFoundException('Resource not found');
+    if (String(doc.ownerId) !== ownerId)
+      throw new ForbiddenException(
+        'Only the itinerary owner may access this resource',
+      );
+    return doc;
+  }
+  private day(doc: ItineraryDocument, id: string) {
+    this.id(id);
+    const day = doc.days.find((day) => String(day._id) === id);
+    if (!day) throw new NotFoundException('Day not found in this itinerary');
+    return day;
+  }
+  private renumber(doc: ItineraryDocument) {
+    doc.days.forEach((day, index) => {
+      day.order = index + 1;
+      day.date = dateAt(doc.startDate, index);
+    });
+  }
+  private validateTransport(doc: ItineraryDocument, cost: TransportCost) {
+    const from = this.day(doc, String(cost.fromDayId));
+    const to = this.day(doc, String(cost.toDayId));
+    if (from.order >= to.order || from.cityId === to.cityId)
+      throw new BadRequestException(
+        'Intercity transport must connect an earlier day to a later day in a different city. Update/remove affected transport costs first.',
+      );
+  }
+  private async save(doc: ItineraryDocument) {
+    this.renumber(doc);
+    doc.transportCosts.forEach((cost) => this.validateTransport(doc, cost));
+    try {
+      await doc.save();
+    } catch (error) {
+      if (
+        error instanceof MongooseError.VersionError ||
+        error instanceof MongooseError.DocumentNotFoundError
+      )
+        throw new ConflictException(
+          'Itinerary changed concurrently. Reload and retry.',
+        );
+      if (error instanceof MongooseError.ValidationError)
+        throw new BadRequestException(error.message);
+      throw error;
+    }
+    return this.view(doc);
+  }
+  private groups(doc: ItineraryDocument) {
+    const groups: {
+      cityId: string;
+      dayIds: string[];
+      checkIn: string;
+      checkOut: string;
+    }[] = [];
+    for (const day of doc.days) {
+      const previous = groups.at(-1);
+      if (previous?.cityId === day.cityId) {
+        previous.dayIds.push(String(day._id));
+        previous.checkOut = dateAt(day.date, 1);
+      } else
+        groups.push({
+          cityId: day.cityId,
+          dayIds: [String(day._id)],
+          checkIn: day.date,
+          checkOut: dateAt(day.date, 1),
+        });
+    }
+    return groups;
+  }
+  private view(doc: ItineraryDocument) {
+    // Normalize ObjectIds/Decimal128 and expose image URLs, never Cloudinary IDs.
+    const data = JSON.parse(JSON.stringify(doc.toObject())) as Record<
+      string,
+      unknown
+    >;
+    const days = doc.days.map((day) => ({
+      _id: String(day._id),
+      cityId: day.cityId,
+      notes: day.notes,
+      order: day.order,
+      date: day.date,
+      activities: day.activities.map((activity) => ({
+        _id: String(activity._id),
+        title: activity.title,
+        description: activity.description,
+        time: activity.time,
+        attractionId: activity.attractionId,
+        images: activity.images.map((image) => ({
+          _id: String(image._id),
+          imageUrl: image.imageUrl,
+        })),
+      })),
+      budgets: day.budgets.map((budget) => ({
+        _id: String(budget._id),
+        category: budget.category,
+        description: budget.description,
+        amount: budget.amount.toString(),
+        currency: budget.currency,
+      })),
+    }));
+    delete data.__v;
+    return {
+      ...data,
+      _id: String(doc._id),
+      days,
+      transportCosts: doc.transportCosts.map((cost) => ({
+        _id: String(cost._id),
+        fromDayId: String(cost.fromDayId),
+        toDayId: String(cost.toDayId),
+        description: cost.description,
+        amount: cost.amount.toString(),
+        currency: cost.currency,
+      })),
+      cityGroups: this.groups(doc),
+    };
+  }
+  async create(ownerId: string, dto: CreateItineraryDto) {
+    await this.reference.country(dto.countryCode);
+    const doc = await this.model.create(
+      Object.assign({}, dto, { ownerId: this.id(ownerId) }),
+    );
+    return this.view(doc);
+  }
+  async list(query: ItineraryListQueryDto, ownerId?: string) {
+    const filter: Record<string, unknown> = ownerId
+      ? { ownerId: this.id(ownerId) }
+      : { visibility: Visibility.PUBLIC };
+    if (query.q)
+      filter.title = {
+        $regex: query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        $options: 'i',
+      };
+    if (query.countryCode) filter.countryCode = query.countryCode;
+    if (query.cityId) filter['days.cityId'] = query.cityId;
+    const [docs, total] = await Promise.all([
+      this.model
+        .find(filter)
+        .sort({ [query.sortBy]: query.sortOrder === 'asc' ? 1 : -1, _id: 1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .exec(),
+      this.model.countDocuments(filter).exec(),
+    ]);
+    return {
+      results: docs.map((doc) => this.view(doc)),
+      pagination: {
+        total,
+        page: query.page,
+        limit: query.limit,
+        totalPages: Math.ceil(total / query.limit),
+      },
+    };
+  }
+  async get(id: string, ownerId: string) {
+    return this.view(await this.owned(id, ownerId));
+  }
+  async getPublic(id: string) {
+    const doc = await this.model
+      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC })
+      .exec();
+    if (!doc) throw new NotFoundException('Public itinerary not found');
+    return this.view(doc);
+  }
+  async update(id: string, ownerId: string, dto: UpdateItineraryDto) {
+    const doc = await this.owned(id, ownerId);
+    if (dto.countryCode !== undefined) {
+      await this.reference.country(dto.countryCode);
+    }
+    Object.assign(doc, dto);
+    return this.save(doc);
+  }
+  private images(doc: ItineraryDocument) {
+    return doc.days.flatMap((day) =>
+      day.activities.flatMap((activity) => activity.images),
+    );
+  }
+  private async cleanup(images: Pick<ActivityImage, 'publicId'>[]) {
+    for (const image of images) {
+      try {
+        await this.uploads.deleteImage(image.publicId);
+      } catch {
+        this.logger.warn(
+          `Unreferenced image ${image.publicId} needs storage cleanup; the database operation succeeded.`,
+        );
+      }
+    }
+  }
+  async remove(id: string, ownerId: string) {
+    const doc = await this.owned(id, ownerId);
+    const result = await this.model
+      .deleteOne({ _id: doc._id, ownerId: doc.ownerId, __v: doc.__v })
+      .exec();
+    if (!result.deletedCount)
+      throw new ConflictException(
+        'Itinerary changed concurrently. Reload and retry.',
+      );
+    await this.cleanup(this.images(doc));
+    return { deleted: true };
+  }
+  async addDay(id: string, ownerId: string, dto: CreateDayDto) {
+    const doc = await this.owned(id, ownerId);
+    await this.reference.city(dto.cityId);
+    doc.days.push({
+      _id: new Types.ObjectId(),
+      cityId: dto.cityId,
+      notes: dto.notes ?? '',
+      order: doc.days.length + 1,
+      date: dateAt(doc.startDate, doc.days.length),
+      activities: [],
+      budgets: [],
+    });
+    return this.save(doc);
+  }
+  async updateDay(
+    id: string,
+    dayId: string,
+    ownerId: string,
+    dto: UpdateDayDto,
+  ) {
+    const doc = await this.owned(id, ownerId);
+    const day = this.day(doc, dayId);
+    if (dto.cityId !== undefined) {
+      await this.reference.city(dto.cityId);
+      for (const activity of day.activities)
+        await this.reference.attraction(activity.attractionId, dto.cityId);
+    }
+    Object.assign(day, dto);
+    return this.save(doc);
+  }
+  async removeDay(id: string, dayId: string, ownerId: string) {
+    const doc = await this.owned(id, ownerId);
+    const images = this.day(doc, dayId).activities.flatMap(
+      (activity) => activity.images,
+    );
+    doc.days = doc.days.filter((day) => String(day._id) !== dayId);
+    doc.transportCosts = doc.transportCosts.filter(
+      (cost) =>
+        String(cost.fromDayId) !== dayId && String(cost.toDayId) !== dayId,
+    );
+    const result = await this.save(doc);
+    await this.cleanup(images);
+    return result;
+  }
+  async reorder(id: string, ownerId: string, dayIds: string[]) {
+    const doc = await this.owned(id, ownerId);
+    if (
+      dayIds.length !== doc.days.length ||
+      new Set(dayIds).size !== dayIds.length
+    )
+      throw new BadRequestException('Supply every day exactly once');
+    doc.days = dayIds.map((dayId) => this.day(doc, dayId));
+    return this.save(doc);
+  }
+  async addActivity(
+    id: string,
+    dayId: string,
+    ownerId: string,
+    dto: CreateActivityDto,
+  ) {
+    const doc = await this.owned(id, ownerId);
+    const day = this.day(doc, dayId);
+    await this.reference.attraction(dto.attractionId, day.cityId);
+    day.activities.push({
+      _id: new Types.ObjectId(),
+      title: dto.title,
+      description: dto.description ?? '',
+      attractionId: dto.attractionId ?? null,
+      time: dto.time ?? null,
+      images: [],
+    });
+    return this.save(doc);
+  }
+  private activity(doc: ItineraryDocument, id: string) {
+    for (const day of doc.days) {
+      const activity = day.activities.find(
+        (activity) => String(activity._id) === id,
+      );
+      if (activity) return { day, activity };
+    }
+    throw new NotFoundException('Activity not found');
+  }
+  async updateActivity(id: string, ownerId: string, dto: UpdateActivityDto) {
+    const doc = await this.child(id, ownerId, 'days.activities._id');
+    const { day, activity } = this.activity(doc, id);
+    if (dto.attractionId !== undefined)
+      await this.reference.attraction(dto.attractionId, day.cityId);
+    Object.assign(activity, dto);
+    return this.save(doc);
+  }
+  async removeActivity(id: string, ownerId: string) {
+    const doc = await this.child(id, ownerId, 'days.activities._id');
+    const { day, activity } = this.activity(doc, id);
+    day.activities = day.activities.filter(
+      (activity) => String(activity._id) !== id,
+    );
+    const result = await this.save(doc);
+    await this.cleanup(activity.images);
+    return result;
+  }
+  async addImage(id: string, ownerId: string, file: UploadedImageFile) {
+    const doc = await this.child(id, ownerId, 'days.activities._id');
+    const { activity } = this.activity(doc, id);
+    const uploaded = await this.uploads.saveImage(file);
+    activity.images.push({ _id: new Types.ObjectId(), ...uploaded });
+    try {
+      return await this.save(doc);
+    } catch (error) {
+      await this.cleanup([uploaded]);
+      throw error;
+    }
+  }
+  async removeImage(id: string, imageId: string, ownerId: string) {
+    this.id(imageId);
+    const doc = await this.child(id, ownerId, 'days.activities._id');
+    const { activity } = this.activity(doc, id);
+    const image = activity.images.find(
+      (image) => String(image._id) === imageId,
+    );
+    if (!image) throw new NotFoundException('Image not found in this activity');
+    activity.images = activity.images.filter(
+      (image) => String(image._id) !== imageId,
+    );
+    const result = await this.save(doc);
+    await this.cleanup([image]);
+    return result;
+  }
+  async addBudget(
+    id: string,
+    dayId: string,
+    ownerId: string,
+    dto: CreateBudgetDto,
+  ) {
+    const doc = await this.owned(id, ownerId);
+    const day = this.day(doc, dayId);
+    await this.reference.currency(dto.currency);
+    day.budgets.push({
+      category: dto.category,
+      description: dto.description,
+      currency: dto.currency,
+      _id: new Types.ObjectId(),
+      amount: Types.Decimal128.fromString(String(dto.amount)),
+    });
+    return this.save(doc);
+  }
+  async updateBudget(id: string, ownerId: string, dto: UpdateBudgetDto) {
+    const doc = await this.child(id, ownerId, 'days.budgets._id');
+    const budget = doc.days
+      .flatMap((day) => day.budgets)
+      .find((budget) => String(budget._id) === id)!;
+    if (dto.currency !== undefined) await this.reference.currency(dto.currency);
+    const { amount, ...rest } = dto;
+    Object.assign(
+      budget,
+      rest,
+      amount === undefined
+        ? {}
+        : { amount: Types.Decimal128.fromString(String(amount)) },
+    );
+    return this.save(doc);
+  }
+  async removeBudget(id: string, ownerId: string) {
+    const doc = await this.child(id, ownerId, 'days.budgets._id');
+    doc.days.forEach((day) => {
+      day.budgets = day.budgets.filter((budget) => String(budget._id) !== id);
+    });
+    return this.save(doc);
+  }
+  async addTransport(id: string, ownerId: string, dto: CreateTransportDto) {
+    const doc = await this.owned(id, ownerId);
+    await this.reference.currency(dto.currency);
+    doc.transportCosts.push({
+      description: dto.description,
+      currency: dto.currency,
+      _id: new Types.ObjectId(),
+      fromDayId: this.id(dto.fromDayId),
+      toDayId: this.id(dto.toDayId),
+      amount: Types.Decimal128.fromString(String(dto.amount)),
+    });
+    return this.save(doc);
+  }
+  async updateTransport(id: string, ownerId: string, dto: UpdateTransportDto) {
+    const doc = await this.child(id, ownerId, 'transportCosts._id');
+    const cost = doc.transportCosts.find((cost) => String(cost._id) === id)!;
+    if (dto.currency !== undefined) await this.reference.currency(dto.currency);
+    const { amount, fromDayId, toDayId, ...rest } = dto;
+    Object.assign(cost, rest);
+    if (amount !== undefined)
+      cost.amount = Types.Decimal128.fromString(String(amount));
+    if (fromDayId !== undefined) cost.fromDayId = this.id(fromDayId);
+    if (toDayId !== undefined) cost.toDayId = this.id(toDayId);
+    return this.save(doc);
+  }
+  async removeTransport(id: string, ownerId: string) {
+    const doc = await this.child(id, ownerId, 'transportCosts._id');
+    doc.transportCosts = doc.transportCosts.filter(
+      (cost) => String(cost._id) !== id,
+    );
+    return this.save(doc);
+  }
+  async summary(id: string, ownerId: string, requestedCurrency?: string) {
+    const doc = await this.owned(id, ownerId);
+    const currency =
+      requestedCurrency ??
+      (await this.reference.country(doc.countryCode)).currency;
+    await this.reference.currency(currency);
+    const all = [
+      ...doc.days.flatMap((day) => day.budgets),
+      ...doc.transportCosts,
+    ];
+    const snapshot = all.some((entry) => entry.currency !== currency)
+      ? await this.exchange.latest()
+      : undefined;
+    const digits =
+      new Intl.NumberFormat('en', {
+        style: 'currency',
+        currency,
+      }).resolvedOptions().maximumFractionDigits ?? 2;
+    const round = (value: Decimal) =>
+      value.toDecimalPlaces(digits, Decimal.ROUND_HALF_UP).toFixed(digits);
+    const rates: Record<string, string> = { [currency]: '1' };
+    const converted = (entry: BudgetEntry | TransportCost) => {
+      let rate = new Decimal(1);
+      if (entry.currency !== currency) {
+        const source = snapshot?.rates[entry.currency];
+        const target = snapshot?.rates[currency];
+        if (
+          !source ||
+          !target ||
+          !Number.isFinite(source) ||
+          !Number.isFinite(target) ||
+          source <= 0 ||
+          target <= 0
+        )
+          throw new ServiceUnavailableException(
+            `Exchange rate unavailable for ${entry.currency}/${currency}`,
+          );
+        rate = new Decimal(target).div(source);
+      }
+      rates[entry.currency] = rate.toString();
+      return {
+        _id: String(entry._id),
+        description: entry.description,
+        amount: entry.amount.toString(),
+        currency: entry.currency,
+        rate: rate.toString(),
+        convertedAmount: round(new Decimal(entry.amount.toString()).mul(rate)),
+      };
+    };
+    const categories: Record<string, Decimal> = Object.fromEntries(
+      Object.values(BudgetCategory).map((category) => [
+        category,
+        new Decimal(0),
+      ]),
+    );
+    const sum = (entries: { convertedAmount: string }[]) =>
+      entries.reduce(
+        (total, entry) => total.plus(entry.convertedAmount),
+        new Decimal(0),
+      );
+    const days = doc.days.map((day) => {
+      const entries = day.budgets.map((entry) => ({
+        ...converted(entry),
+        category: entry.category,
+      }));
+      entries.forEach((entry) => {
+        categories[entry.category] = categories[entry.category].plus(
+          entry.convertedAmount,
+        );
+      });
+      return {
+        dayId: String(day._id),
+        date: day.date,
+        cityId: day.cityId,
+        entries,
+        total: round(sum(entries)),
+      };
+    });
+    const transport = doc.transportCosts.map((cost) => ({
+      ...converted(cost),
+      fromDayId: String(cost.fromDayId),
+      toDayId: String(cost.toDayId),
+    }));
+    const dailyTotal = days.reduce(
+      (total, day) => total.plus(day.total),
+      new Decimal(0),
+    );
+    const transportTotal = sum(transport);
+    return {
+      itineraryId: id,
+      currency,
+      rounding: `Half-up to ${digits} decimal places per entry; totals sum rounded entries`,
+      rates,
+      exchangeRate: snapshot
+        ? {
+            source: snapshot.source,
+            base: snapshot.base,
+            rateDate: snapshot.rateDate,
+            fetchedAt: snapshot.fetchedAt,
+          }
+        : null,
+      days,
+      categories: Object.fromEntries(
+        Object.entries(categories).map(([key, value]) => [key, round(value)]),
+      ),
+      transport,
+      dailyTotal: round(dailyTotal),
+      transportTotal: round(transportTotal),
+      total: round(dailyTotal.plus(transportTotal)),
+    };
+  }
+  async clone(id: string, ownerId: string) {
+    const source = await this.model
+      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC })
+      .exec();
+    if (!source) throw new NotFoundException('Public itinerary not found');
+    const copiedImages: { publicId: string }[] = [];
+    try {
+      const dayIds = new Map(
+        source.days.map((day) => [String(day._id), new Types.ObjectId()]),
+      );
+      const days: ItineraryDay[] = [];
+      for (const day of source.days) {
+        const activities: Activity[] = [];
+        for (const activity of day.activities) {
+          const images: ActivityImage[] = [];
+          for (const image of activity.images) {
+            // Duplicate uploaded bytes through the same validated service so the
+            // original and clone can remove their media independently.
+            const url = new URL(image.imageUrl);
+            if (
+              url.protocol !== 'https:' ||
+              url.hostname !== 'res.cloudinary.com'
+            )
+              throw new ServiceUnavailableException(
+                'Source image cannot be copied',
+              );
+            const response = await fetch(url, {
+              redirect: 'error',
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok)
+              throw new ServiceUnavailableException(
+                'Source image cannot be copied',
+              );
+            const maxBytes = 5 * 1024 * 1024;
+            const chunks: Uint8Array[] = [];
+            let size = 0;
+            if (!response.body)
+              throw new ServiceUnavailableException(
+                'Source image cannot be copied',
+              );
+            for await (const chunk of response.body) {
+              size += chunk.length;
+              if (size > maxBytes)
+                throw new ServiceUnavailableException(
+                  'Source image exceeds upload limit',
+                );
+              chunks.push(chunk);
+            }
+            const upload = await this.uploads.saveImage({
+              buffer: Buffer.concat(chunks),
+              size,
+              mimetype:
+                response.headers.get('content-type')?.split(';')[0] ?? '',
+            });
+            copiedImages.push(upload);
+            images.push({ _id: new Types.ObjectId(), ...upload });
+          }
+          activities.push({
+            _id: new Types.ObjectId(),
+            title: activity.title,
+            description: activity.description,
+            attractionId: activity.attractionId,
+            time: activity.time,
+            images,
+          });
+        }
+        days.push({
+          _id: dayIds.get(String(day._id))!,
+          cityId: day.cityId,
+          notes: day.notes,
+          order: day.order,
+          date: day.date,
+          activities,
+          budgets: day.budgets.map((entry) => ({
+            _id: new Types.ObjectId(),
+            category: entry.category,
+            description: entry.description,
+            amount: Types.Decimal128.fromString(entry.amount.toString()),
+            currency: entry.currency,
+          })),
+        });
+      }
+      const doc = await this.model.create({
+        ownerId: this.id(ownerId),
+        title: source.title,
+        countryCode: source.countryCode,
+        startDate: source.startDate,
+        visibility: Visibility.PRIVATE,
+        clonedFrom: source._id,
+        originalAuthorId: source.originalAuthorId ?? source.ownerId,
+        days,
+        transportCosts: source.transportCosts.map((cost) => ({
+          _id: new Types.ObjectId(),
+          fromDayId: dayIds.get(String(cost.fromDayId)),
+          toDayId: dayIds.get(String(cost.toDayId)),
+          description: cost.description,
+          amount: Types.Decimal128.fromString(cost.amount.toString()),
+          currency: cost.currency,
+        })),
+      });
+      return this.view(doc);
+    } catch (error) {
+      await this.cleanup(copiedImages);
+      if (error instanceof TypeError || error instanceof DOMException)
+        throw new ServiceUnavailableException(
+          'Source images could not be copied. Retry cloning.',
+        );
+      throw error;
+    }
+  }
+  async searchHotels(
+    id: string,
+    ownerId: string,
+    query: ItineraryHotelQueryDto,
+  ) {
+    const doc = await this.owned(id, ownerId);
+    this.day(doc, query.dayId);
+    const group = this.groups(doc).find((group) =>
+      group.dayIds.includes(query.dayId),
+    )!;
+    const { dayId: _dayId, ...filters } = query;
+    const parameters = Object.assign(new SearchHotelsDto(), filters, {
+      destination: group.cityId,
+      checkIn: group.checkIn,
+      checkOut: group.checkOut,
+    });
+    return { context: group, ...(await this.hotels.search(parameters)) };
+  }
+  async searchFlights(
+    id: string,
+    ownerId: string,
+    query: ItineraryFlightQueryDto,
+  ) {
+    const doc = await this.owned(id, ownerId);
+    const from = this.day(doc, query.fromDayId);
+    const to = this.day(doc, query.toDayId);
+    if (from.order >= to.order || from.cityId === to.cityId)
+      throw new BadRequestException(
+        'Choose an earlier origin day and a later destination day in different cities',
+      );
+    const originAirportId = await this.reference.airport(
+      from.cityId,
+      query.originAirportId,
+    );
+    const destinationAirportId = await this.reference.airport(
+      to.cityId,
+      query.destinationAirportId,
+    );
+    const { fromDayId: _from, toDayId: _to, ...filters } = query;
+    const parameters = Object.assign(new SearchFlightsDto(), filters, {
+      originAirportId,
+      destinationAirportId,
+      departureDate: to.date,
+    });
+    return {
+      context: {
+        fromDayId: query.fromDayId,
+        toDayId: query.toDayId,
+        departureDate: to.date,
+        originAirportId,
+        destinationAirportId,
+      },
+      ...(await this.flights.search(parameters)),
+    };
+  }
+}
