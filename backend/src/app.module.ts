@@ -9,6 +9,7 @@ import { AppService } from './app.service.js';
 
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
+<<<<<<< HEAD
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AirlinesModule } from './airlines/airlines.module.js';
@@ -25,6 +26,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
 import { HotelsModule } from './hotels/hotels.module.js';
 import { ItinerariesModule } from './itineraries/itineraries.module.js';
 import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
 
 @Module({
   imports: [
@@ -78,6 +80,7 @@ import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
 
     AuthModule,
     UsersModule,
+<<<<<<< HEAD
     AuditLogsModule,
     AdminModule,
     AirlinesModule,
@@ -94,6 +97,7 @@ import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
     HotelsModule,
     ItinerariesModule,
     HotelBookingsModule,
+    ReviewsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
