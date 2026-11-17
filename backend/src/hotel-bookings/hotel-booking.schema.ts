@@ -1,8 +1,10 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Types } from 'mongoose';
+import { HydratedDocument, Types } from 'mongoose';
+export type HotelBookingDocument = HydratedDocument<HotelBooking>;
 export enum HotelBookingStatus {
   HELD = 'held',
   CONFIRMED = 'confirmed',
+  FAILED = 'failed',
   CANCELLED = 'cancelled',
   EXPIRED = 'expired',
 }
@@ -25,7 +27,10 @@ export class HotelBooking {
   @Prop({ type: String, default: null }) currency: string | null;
   @Prop({ type: Boolean, required: true }) policyAccepted: boolean;
   @Prop({ type: Date, required: true }) policyAcceptedAt: Date;
-  @Prop({ type: String, default: '' }) cancellationPolicySnapshot: string;
+  @Prop({ type: Object, default: {} }) cancellationPolicySnapshot: {
+    description?: string;
+    rules?: Array<{ hoursBeforeCheckIn: number; refundPercentage: number }>;
+  };
   @Prop({
     type: String,
     enum: Object.values(HotelBookingStatus),

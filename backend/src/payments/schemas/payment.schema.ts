@@ -17,6 +17,11 @@ export enum PaymentProvider {
   STRIPE = 'stripe',
 }
 
+export enum PaymentBookingType {
+  FLIGHT = 'flight',
+  HOTEL = 'hotel',
+}
+
 @Schema({ timestamps: true })
 export class Payment {
   @Prop({
@@ -34,6 +39,9 @@ export class Payment {
     index: true,
   })
   bookingId: Types.ObjectId;
+
+  @Prop({ type: String, enum: Object.values(PaymentBookingType), default: PaymentBookingType.FLIGHT, index: true })
+  bookingType: PaymentBookingType;
 
   @Prop({
     type: Number,
