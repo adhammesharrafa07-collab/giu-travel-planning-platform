@@ -173,10 +173,7 @@ export class HotelsController {
     summary: 'Deactivate a room after checking future reservations',
   })
   @ApiResponse({ status: 200, description: 'Room deactivated' })
-  @ApiResponse({
-    status: 503,
-    description: 'Reservation model is not yet available for a safe check',
-  })
+  @ApiResponse({ status: 409, description: 'A room with an active booking cannot be deactivated' })
   deleteRoom(
     @Param('id') hotelId: string,
     @Param('roomId') roomId: string,

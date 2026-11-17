@@ -26,6 +26,7 @@ describe('HotelsService.isRoomAvailable', () => {
       hotelModel,
       roomModel,
       availabilityModel,
+      { exists: vi.fn().mockResolvedValue(null) } as any,
       {} as UsersService,
       {} as Connection,
     );
