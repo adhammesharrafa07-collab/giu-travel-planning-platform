@@ -117,6 +117,10 @@ test('Swagger contains all 26 mandatory operations, validated DTOs and multipart
       'multipart/form-data'
     ],
   );
+  assert.ok(spec.paths['/api/hotel-bookings/{bookingId}/payments/intent']?.post);
+  assert.ok(spec.paths['/api/bookings/{type}/{id}/policies']?.get);
+  assert.ok(spec.paths['/api/hotel-bookings/{id}/cancel']?.post);
+  assert.ok(spec.paths['/api/hotels/{id}/rooms/{roomId}']?.delete);
   assert.ok(
     spec.components.schemas.CreateItineraryDto.required.includes('startDate'),
   );

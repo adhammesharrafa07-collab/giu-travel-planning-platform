@@ -34,7 +34,7 @@ export const ActivitySchema = SchemaFactory.createForClass(Activity);
 @Schema()
 export class BudgetEntry {
   _id: Types.ObjectId;
-  @Prop({ required: true, enum: BudgetCategory }) category: BudgetCategory;
+  @Prop({ required: true, type: String, enum: Object.values(BudgetCategory) }) category: BudgetCategory;
   @Prop({ required: true, trim: true }) description: string;
   @Prop({ required: true, type: Types.Decimal128 }) amount: Types.Decimal128;
   @Prop({ required: true }) currency: string;
@@ -73,7 +73,7 @@ export class Itinerary {
   @Prop({ required: true, trim: true }) title: string;
   @Prop({ required: true }) countryCode: string;
   @Prop({ required: true }) startDate: string;
-  @Prop({ enum: Visibility, default: Visibility.PRIVATE })
+  @Prop({ type: String, enum: Object.values(Visibility), default: Visibility.PRIVATE })
   visibility: Visibility;
   @Prop({ type: Types.ObjectId, default: null })
   clonedFrom: Types.ObjectId | null;
