@@ -177,7 +177,7 @@ describe('FlightsService', () => {
 
     expect(result.tripType).toBe('one-way');
     expect(result.outbound.data).toHaveLength(1);
-    expect(result.outbound.data[0].originAirportId.timeZone).toBe('Africa/Cairo');
+    expect((result.outbound.data[0].originAirportId as unknown as { timeZone: string }).timeZone).toBe('Africa/Cairo');
     expect(result.outbound.pagination.total).toBe(1);
   });
 

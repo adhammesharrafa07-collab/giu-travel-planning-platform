@@ -11,17 +11,29 @@ describe('HotelsService.isRoomAvailable', () => {
   const roomId = '507f1f77bcf86cd799439011';
   const roomExists = vi.fn();
   const availabilityExists = vi.fn();
-  const roomModel = { exists: roomExists } as unknown as Model<Room>;
+  const roomFindOne = vi.fn();
+  const roomModel = {
+    exists: roomExists,
+    findOne: roomFindOne,
+  } as unknown as Model<Room>;
+  const hotelFindOne = vi.fn();
   const availabilityModel = {
     exists: availabilityExists,
+    find: vi.fn(),
   } as unknown as Model<RoomAvailability>;
-  const hotelModel = {} as Model<Hotel>;
+  const hotelModel = { findOne: hotelFindOne } as unknown as Model<Hotel>;
   let service: HotelsService;
 
   beforeEach(() => {
     vi.clearAllMocks();
     roomExists.mockResolvedValue({ _id: roomId });
     availabilityExists.mockResolvedValue(null);
+    hotelFindOne.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ _id: roomId }),
+    });
+    roomFindOne.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ _id: roomId, pricePerNight: 100 }),
+    });
     service = new HotelsService(
       hotelModel,
       roomModel,
@@ -77,5 +89,26 @@ describe('HotelsService.isRoomAvailable', () => {
         new Date('2026-12-12T00:00:00.000Z'),
       ),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns the booking currency and applies nightly price overrides', async () => {
+    const find = vi.mocked(availabilityModel.find);
+    find.mockReturnValue({
+      lean: vi.fn().mockReturnValue({
+        exec: vi
+          .fn()
+          .mockResolvedValue([
+            { date: new Date('2026-12-11T00:00:00.000Z'), priceOverride: 125 },
+          ]),
+      }),
+    } as never);
+    await expect(service.getBookingCurrency(roomId)).resolves.toBeNull();
+    await expect(
+      service.getRoomNightlyPrices(
+        roomId,
+        new Date('2026-12-10T00:00:00.000Z'),
+        new Date('2026-12-12T00:00:00.000Z'),
+      ),
+    ).resolves.toEqual([100, 125]);
   });
 });
