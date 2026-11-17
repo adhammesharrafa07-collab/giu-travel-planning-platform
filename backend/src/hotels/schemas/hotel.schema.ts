@@ -4,8 +4,17 @@ import { HydratedDocument, Types } from 'mongoose';
 export type HotelDocument = HydratedDocument<Hotel>;
 
 @Schema({ _id: false })
+export class HotelCancellationRule {
+  @Prop({ type: Number, required: true, min: 0 }) hoursBeforeCheckIn: number;
+  @Prop({ type: Number, required: true, min: 0, max: 100 }) refundPercentage: number;
+}
+
+export const HotelCancellationRuleSchema = SchemaFactory.createForClass(HotelCancellationRule);
+
+@Schema({ _id: false })
 export class HotelPolicies {
   @Prop({ type: String, default: '' }) cancellationPolicy: string;
+  @Prop({ type: [HotelCancellationRuleSchema], default: [] }) cancellationRules: HotelCancellationRule[];
   @Prop({ type: Boolean, default: false }) smokingAllowed: boolean;
   @Prop({ type: Boolean, default: false }) petsAllowed: boolean;
   @Prop({ type: [String], default: [] }) otherRules: string[];
