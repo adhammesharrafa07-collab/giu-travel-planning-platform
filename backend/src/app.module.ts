@@ -25,6 +25,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
 import { HotelsModule } from './hotels/hotels.module.js';
 import { ItinerariesModule } from './itineraries/itineraries.module.js';
 import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
 
 @Module({
   imports: [
@@ -94,6 +95,7 @@ import { HotelBookingsModule } from './hotel-bookings/hotel-bookings.module.js';
     HotelsModule,
     ItinerariesModule,
     HotelBookingsModule,
+    ReviewsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
