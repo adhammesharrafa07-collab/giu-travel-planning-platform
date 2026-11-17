@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -23,6 +22,7 @@ import { Hotel } from './schemas/hotel.schema.js';
 import { Room } from './schemas/room.schema.js';
 import { RoomAvailability } from './schemas/room-availability.schema.js';
 import { parseHotelDate } from './utils/hotel-availability.util.js';
+import { HotelRoomNightLock } from '../hotel-bookings/hotel-booking.schema.js';
 
 @Injectable()
 export class HotelsService {
@@ -31,6 +31,8 @@ export class HotelsService {
     @InjectModel(Room.name) private readonly roomModel: Model<Room>,
     @InjectModel(RoomAvailability.name)
     private readonly availabilityModel: Model<RoomAvailability>,
+    @InjectModel(HotelRoomNightLock.name)
+    private readonly roomNightLockModel: Model<HotelRoomNightLock>,
     private readonly usersService: UsersService,
     @InjectConnection() private readonly connection: Connection,
   ) {}
@@ -164,12 +166,20 @@ export class HotelsService {
 
   async deleteRoom(hotelId: string, roomId: string, userId: string) {
     await this.assertHotelOwner(hotelId, userId);
-    await this.getActiveRoom(hotelId, roomId);
-    // Member 6's booking schema and room-reference contract are not present yet.
-    // Fail closed instead of guessing which reservations are active for this room.
-    throw new ServiceUnavailableException(
-      'Room deactivation awaits integration with the hotel reservation model.',
-    );
+    const room = await this.getActiveRoom(hotelId, roomId);
+    const activeReservation = await this.roomNightLockModel.exists({
+      roomId: room._id,
+      $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: new Date() } }],
+    });
+    if (activeReservation) {
+      throw new ConflictException('A room with an active booking cannot be deactivated');
+    }
+    const result = await this.roomModel.updateOne(
+      { _id: room._id, hotelId: room.hotelId, isActive: true },
+      { $set: { isActive: false } },
+    ).exec();
+    if (!result.modifiedCount) throw new ConflictException('Room state changed; refresh and try again');
+    return { deleted: true, roomId: String(room._id) };
   }
 
   async setRoomAvailability(
@@ -404,6 +414,12 @@ export class HotelsService {
     const fields: Record<string, unknown> = {};
     if (dto.cancellationPolicy !== undefined)
       fields['policies.cancellationPolicy'] = dto.cancellationPolicy;
+    if (dto.cancellationRules !== undefined) {
+      const thresholds = dto.cancellationRules.map((rule) => rule.hoursBeforeCheckIn);
+      if (new Set(thresholds).size !== thresholds.length)
+        throw new BadRequestException('Cancellation rule hour thresholds must be unique');
+      fields['policies.cancellationRules'] = dto.cancellationRules;
+    }
     if (dto.smokingAllowed !== undefined)
       fields['policies.smokingAllowed'] = dto.smokingAllowed;
     if (dto.petsAllowed !== undefined)

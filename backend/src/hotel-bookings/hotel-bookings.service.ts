@@ -15,6 +15,9 @@ import { Room } from '../hotels/schemas/room.schema.js';
 import { parseHotelDate } from '../hotels/utils/hotel-availability.util.js';
 import { UsersService } from '../users/users.service.js';
 import { UserRole } from '../users/schemas/user.schema.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { NotificationType } from '../notifications/schemas/notification.schema.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FLIGHT_HOLD_DURATION_MS } from '../flight-bookings/flight-bookings.constants.js';
 import {
   HotelBooking,
@@ -33,6 +36,8 @@ export class HotelBookingsService {
     private users: UsersService,
     private config: ConfigService,
     @InjectConnection() private connection: Connection,
+    private readonly notifications: NotificationsService,
+    private readonly auditLogs: AuditLogsService,
   ) {}
   private oid(id: string, label: string) {
     if (!Types.ObjectId.isValid(id))
@@ -72,6 +77,9 @@ export class HotelBookingsService {
         await s.endSession();
       }
     }
+  }
+  async sweepExpiredHolds() {
+    await this.expire();
   }
   async create(
     dto: {
@@ -147,8 +155,10 @@ export class HotelBookingsService {
               currency,
               policyAccepted: true,
               policyAcceptedAt: new Date(),
-              cancellationPolicySnapshot:
-                hotel.policies?.cancellationPolicy ?? '',
+              cancellationPolicySnapshot: {
+                description: hotel.policies?.cancellationPolicy ?? '',
+                rules: hotel.policies?.cancellationRules ?? [],
+              },
               status: HotelBookingStatus.HELD,
               holdExpiresAt,
             },
@@ -177,6 +187,13 @@ export class HotelBookingsService {
     } finally {
       await s.endSession();
     }
+    await this.auditLogs.log({
+      actorId: ownerId,
+      action: 'hotel_booking_held',
+      targetType: 'hotel_booking',
+      targetId: String(booking._id),
+      details: { hotelId: String(hotel._id), roomCount: rooms.length },
+    });
     return booking;
   }
   async findAll(user: { sub: string; role: string }) {
@@ -203,6 +220,91 @@ export class HotelBookingsService {
     if (!booking.policyAccepted) throw new ConflictException('Accept the hotel policy before payment');
     return booking;
   }
+  async findById(id: string) {
+    if (!Types.ObjectId.isValid(id)) return null;
+    return this.bookings.findById(id).exec();
+  }
+  async getPoliciesForUser(id: string, ownerId: string) {
+    const booking = await this.bookings.findOne({
+      _id: this.oid(id, 'booking'),
+      ownerId: this.oid(ownerId, 'user'),
+    }).exec();
+    if (!booking) throw new NotFoundException('Hotel booking not found');
+    return {
+      bookingId: String(booking._id),
+      policy: booking.cancellationPolicySnapshot,
+      accepted: booking.policyAccepted,
+      acceptedAt: booking.policyAcceptedAt,
+    };
+  }
+  async acceptPoliciesForUser(id: string, ownerId: string) {
+    const booking = await this.bookings.findOneAndUpdate(
+      {
+        _id: this.oid(id, 'booking'),
+        ownerId: this.oid(ownerId, 'user'),
+        status: HotelBookingStatus.HELD,
+        holdExpiresAt: { $gt: new Date() },
+      },
+      { $set: { policyAccepted: true, policyAcceptedAt: new Date() } },
+      { new: true },
+    ).exec();
+    if (!booking) throw new NotFoundException('Active hotel booking hold not found');
+    return this.getPoliciesForUser(id, ownerId);
+  }
+  async markPaymentFailed(id: string) {
+    const bookingId = this.oid(id, 'booking');
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        await this.bookings.updateOne(
+          { _id: bookingId, status: HotelBookingStatus.HELD },
+          { $set: { status: HotelBookingStatus.FAILED } },
+          { session },
+        ).exec();
+        await this.locks.deleteMany({ bookingId }, { session }).exec();
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+  async reholdFailedBookingForRetry(id: string, ownerId: string) {
+    const booking = await this.bookings.findOne({
+      _id: this.oid(id, 'booking'),
+      ownerId: this.oid(ownerId, 'user'),
+      status: HotelBookingStatus.FAILED,
+    }).exec();
+    if (!booking) throw new NotFoundException('Failed hotel booking not found');
+    if (booking.checkIn <= new Date()) throw new ConflictException('The hotel stay has already started');
+    const configuredMinutes = this.config.get<string>('HOTEL_BOOKING_HOLD_MINUTES');
+    const holdDurationMs = configuredMinutes === undefined
+      ? FLIGHT_HOLD_DURATION_MS
+      : Number(configuredMinutes) * 60_000;
+    if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0)
+      throw new BadRequestException('Hotel booking hold duration is invalid');
+    const holdExpiresAt = new Date(Date.now() + holdDurationMs);
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const result = await this.bookings.updateOne(
+          { _id: booking._id, ownerId: booking.ownerId, status: HotelBookingStatus.FAILED },
+          { $set: { status: HotelBookingStatus.HELD, holdExpiresAt } },
+          { session },
+        ).exec();
+        if (!result.modifiedCount) throw new ConflictException('Hotel booking state changed');
+        const locks = [];
+        for (const room of booking.rooms)
+          for (let time = booking.checkIn.getTime(); time < booking.checkOut.getTime(); time += 86_400_000)
+            locks.push({ roomId: room.roomId, date: new Date(time), bookingId: booking._id, holdExpiresAt });
+        await this.locks.insertMany(locks, { ordered: true, session });
+      });
+    } catch (error: any) {
+      if (error?.code === 11000) throw new ConflictException('A selected room is no longer available');
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+    return this.bookings.findById(booking._id).exec();
+  }
   async findOne(id: string, user: { sub: string; role: string }) {
     await this.expire();
     const b = await this.bookings.findById(this.oid(id, 'booking')).exec();
@@ -227,9 +329,7 @@ export class HotelBookingsService {
       .exec();
     if (!b) throw new NotFoundException('Hotel booking not found');
     if (b.status === HotelBookingStatus.CONFIRMED)
-      throw new ServiceUnavailableException(
-        'Confirmed cancellation requires Member 4 hotel refund integration and authoritative cancellation rules',
-      );
+      throw new ConflictException('Confirmed bookings must be cancelled through the hotel refund flow');
     if (b.status !== HotelBookingStatus.HELD) return b;
     const s = await this.connection.startSession();
     try {
@@ -255,6 +355,19 @@ export class HotelBookingsService {
     } finally {
       await s.endSession();
     }
+    await this.notifications.notify(
+      userId,
+      NotificationType.BOOKING_CANCELLED,
+      'Your hotel booking hold was cancelled and its rooms were released.',
+      { bookingId: String(b._id), hotelId: String(b.hotelId) },
+    );
+    await this.auditLogs.log({
+      actorId: userId,
+      action: 'hotel_booking_cancelled',
+      targetType: 'hotel_booking',
+      targetId: String(b._id),
+      details: { status: 'held' },
+    });
     return this.bookings.findById(b._id).exec();
   }
   /** Payment integration must call this only after Stripe independently verifies payment. */

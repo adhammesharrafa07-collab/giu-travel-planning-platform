@@ -11,6 +11,11 @@ export enum RefundStatus {
   CANCELLED = 'cancelled',
 }
 
+export enum RefundBookingType {
+  FLIGHT = 'flight',
+  HOTEL = 'hotel',
+}
+
 @Schema({ timestamps: true })
 export class Refund {
   @Prop({
@@ -28,6 +33,9 @@ export class Refund {
     index: true,
   })
   bookingId: Types.ObjectId;
+
+  @Prop({ type: String, enum: Object.values(RefundBookingType), default: RefundBookingType.FLIGHT, index: true })
+  bookingType: RefundBookingType;
 
   @Prop({
     type: Types.ObjectId,

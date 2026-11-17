@@ -24,3 +24,13 @@ The webhook verifies Stripe's signature against the raw request body, rejects st
 - `POST /api/flight-bookings/{bookingId}/refunds`, `GET /api/refunds`, `GET /api/refunds/{id}`
 
 Flight service integration hooks are `findByFlight`, `handleFlightModified`, `handleFlightCancelled`, and `hasActiveBookings` on `FlightBookingsService`.
+
+## Hotel bookings and payments
+
+1. Create a hotel hold with `POST /api/hotel-bookings`; the request must set `policyAccepted: true`.
+2. Review the saved cancellation terms with `GET /api/bookings/hotel/{bookingId}/policies`. The response includes the accepted snapshot.
+3. Start payment with `POST /api/hotel-bookings/{bookingId}/payments/intent`. The response has a Stripe `clientSecret`; complete card entry in Stripe.js.
+4. Confirm with Stripe's signed webhook or `POST /api/payments/{paymentId}/confirm`.
+5. Cancel a held booking with `POST /api/hotel-bookings/{bookingId}/cancel`. A confirmed stay uses the same route and applies its saved refund tiers; room-night inventory is released only after cancellation succeeds.
+
+Hotel cancellation tiers are configured on the hotel policy with `cancellationRules`, each containing `hoursBeforeCheckIn` and `refundPercentage`. The greatest threshold satisfied at cancellation time applies. With no eligible tier, the booking is cancelled without a refund. Exact tier values and any further numeric caps must be checked against the official requirements workbook; that workbook was not present in the project or available CMS course page during this implementation.
