@@ -121,6 +121,13 @@ test('Swagger contains all 26 mandatory operations, validated DTOs and multipart
   assert.ok(spec.paths['/api/bookings/{type}/{id}/policies']?.get);
   assert.ok(spec.paths['/api/hotel-bookings/{id}/cancel']?.post);
   assert.ok(spec.paths['/api/hotels/{id}/rooms/{roomId}']?.delete);
+  for (const path of ['/api/itineraries', '/api/itineraries/public/search']) {
+    const parameters = spec.paths[path].get.parameters;
+    for (const name of ['page', 'limit']) {
+      const parameter = parameters.find((item) => item.name === name);
+      assert.equal(parameter?.schema?.type, 'number');
+    }
+  }
   assert.ok(
     spec.components.schemas.CreateItineraryDto.required.includes('startDate'),
   );
