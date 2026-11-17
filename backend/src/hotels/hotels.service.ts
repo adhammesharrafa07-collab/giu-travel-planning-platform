@@ -464,6 +464,12 @@ export class HotelsService {
     const fields: Record<string, unknown> = {};
     if (dto.cancellationPolicy !== undefined)
       fields['policies.cancellationPolicy'] = dto.cancellationPolicy;
+      if (dto.cancellationRules !== undefined) {
+        const thresholds = dto.cancellationRules.map((rule) => rule.hoursBeforeCheckIn);
+        if (new Set(thresholds).size !== thresholds.length)
+          throw new BadRequestException('Cancellation rule hour thresholds must be unique');
+        fields['policies.cancellationRules'] = dto.cancellationRules;
+      }
     if (dto.smokingAllowed !== undefined)
       fields['policies.smokingAllowed'] = dto.smokingAllowed;
     if (dto.petsAllowed !== undefined)
