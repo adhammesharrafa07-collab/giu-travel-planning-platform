@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { CreatePaymentDto, CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js';
 import { PaymentsService } from './payments.service.js';
+import { PaymentBookingType } from './schemas/payment.schema.js';
 
 @ApiTags('Payments')
 @Controller()
@@ -16,7 +17,7 @@ export class PaymentsController {
   @Post('payments')
   @ApiOperation({ summary: 'Create a Stripe payment intent for an owned booking' })
   createPayment(@Body() dto: CreatePaymentDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.paymentsService.createIntent(dto.bookingId, user.sub, dto);
+    return this.paymentsService.createIntent(dto.bookingId, user.sub, dto, dto.bookingType);
   }
 
   @Post('flight-bookings/:bookingId/payments/intent')
@@ -27,6 +28,16 @@ export class PaymentsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.paymentsService.createIntent(bookingId, user.sub, dto);
+  }
+
+  @Post('hotel-bookings/:bookingId/payments/intent')
+  @ApiOperation({ summary: 'Create a Stripe payment intent for a held hotel booking' })
+  createHotelIntent(
+    @Param('bookingId') bookingId: string,
+    @Body() dto: CreatePaymentIntentDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentsService.createIntent(bookingId, user.sub, dto, PaymentBookingType.HOTEL);
   }
 
   @Get('bookings/:type/:id/policies')

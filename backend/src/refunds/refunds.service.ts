@@ -8,8 +8,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import type { Connection } from 'mongoose';
 import {
   FlightBooking,
   FlightBookingDocument,
@@ -19,10 +20,11 @@ import { FlightsService } from '../flights/flights.service.js';
 import { AirlinesService } from '../airlines/airlines.service.js';
 import { Payment, PaymentDocument, PaymentStatus } from '../payments/schemas/payment.schema.js';
 import { CreateRefundDto } from './dto/create-refund.dto.js';
-import { Refund, RefundDocument, RefundStatus } from './schemas/refund.schema.js';
+import { Refund, RefundBookingType, RefundStatus } from './schemas/refund.schema.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationType } from '../notifications/schemas/notification.schema.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { HotelBooking, HotelBookingDocument, HotelBookingStatus, HotelRoomNightLock } from '../hotel-bookings/hotel-booking.schema.js';
 
 interface StripeRefund {
   id: string;
@@ -37,9 +39,12 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
 @Injectable()
 export class RefundsService {
   constructor(
-    @InjectModel(Refund.name) private readonly refundModel: Model<RefundDocument>,
+    @InjectModel(Refund.name) private readonly refundModel: Model<Refund>,
     @InjectModel(Payment.name) private readonly paymentModel: Model<PaymentDocument>,
     @InjectModel(FlightBooking.name) private readonly bookingModel: Model<FlightBookingDocument>,
+    @InjectModel(HotelBooking.name) private readonly hotelBookingModel: Model<HotelBooking>,
+    @InjectModel(HotelRoomNightLock.name) private readonly hotelRoomNightLockModel: Model<HotelRoomNightLock>,
+    @InjectConnection() private readonly connection: Connection,
     private readonly configService: ConfigService,
     @Inject(forwardRef(() => FlightsService)) private readonly flightsService: any,
     private readonly airlinesService: AirlinesService,
@@ -92,6 +97,7 @@ export class RefundsService {
     const refund = await this.refundModel.create({
       paymentId: payment._id,
       bookingId: booking._id,
+      bookingType: RefundBookingType.FLIGHT,
       userId: booking.userId,
       amount,
       currency: payment.currency,
@@ -160,6 +166,130 @@ export class RefundsService {
       await refund.save();
       if (error instanceof BadRequestException) throw error;
       throw new ServiceUnavailableException('Refund provider is unavailable');
+    }
+  }
+
+  async requestForHotelBooking(bookingId: string, userId: string) {
+    if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId))
+      throw new NotFoundException('Hotel booking not found');
+    const booking = await this.hotelBookingModel.findOne({
+      _id: new Types.ObjectId(bookingId), ownerId: new Types.ObjectId(userId),
+    }).exec();
+    if (!booking) throw new NotFoundException('Hotel booking not found');
+    if (booking.status !== HotelBookingStatus.CONFIRMED || !booking.paymentId)
+      throw new ConflictException('Only confirmed, paid hotel bookings can be cancelled');
+    const payment = await this.paymentModel.findOne({
+      _id: booking.paymentId,
+      userId: booking.ownerId,
+      status: { $in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED] },
+    }).exec();
+    if (!payment?.providerPaymentIntentId || (payment.bookingType && payment.bookingType !== 'hotel'))
+      throw new ConflictException('A refundable hotel payment was not found');
+    const pending = await this.refundModel.exists({
+      paymentId: payment._id,
+      status: { $in: [RefundStatus.PENDING, RefundStatus.PROCESSING] },
+    });
+    if (pending) throw new ConflictException('A refund is already being processed for this payment');
+
+    const completedRefunds = await this.refundModel.aggregate<{ total: number }>([
+      { $match: { paymentId: payment._id, status: RefundStatus.SUCCEEDED } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]).exec();
+    const alreadyRefunded = completedRefunds[0]?.total ?? 0;
+    const hoursBeforeCheckIn = (booking.checkIn.getTime() - Date.now()) / 3_600_000;
+    const rule = (booking.cancellationPolicySnapshot?.rules ?? [])
+      .filter((item) => item.hoursBeforeCheckIn <= hoursBeforeCheckIn)
+      .sort((a, b) => b.hoursBeforeCheckIn - a.hoursBeforeCheckIn)[0];
+    const percentage = hoursBeforeCheckIn > 0 ? (rule?.refundPercentage ?? 0) : 0;
+    const amount = Math.min(payment.amount * percentage / 100, Math.max(0, payment.amount - alreadyRefunded));
+
+    if (amount <= 0) {
+      await this.cancelHotelBookingAndReleaseRooms(booking);
+      await this.notificationsService.notify(
+        userId, NotificationType.BOOKING_CANCELLED,
+        'Your hotel booking was cancelled. The accepted policy did not allow a refund.',
+        { bookingId, refundAmount: 0, currency: payment.currency },
+      );
+      await this.auditLogsService.log({
+        actorId: userId, action: 'hotel_booking_cancelled', targetType: 'hotel_booking',
+        targetId: bookingId, details: { refundAmount: 0, appliedPolicy: booking.cancellationPolicySnapshot },
+      });
+      return { cancelled: true, refundAmount: 0, currency: payment.currency };
+    }
+
+    const refund = await this.refundModel.create({
+      paymentId: payment._id,
+      bookingId: booking._id,
+      bookingType: RefundBookingType.HOTEL,
+      userId: booking.ownerId,
+      amount,
+      currency: payment.currency,
+      status: RefundStatus.PROCESSING,
+      reason: 'Hotel booking cancellation',
+      appliedPolicy: booking.cancellationPolicySnapshot,
+    });
+    try {
+      const form = new URLSearchParams({
+        payment_intent: payment.providerPaymentIntentId,
+        amount: String(this.toMinorUnits(amount, payment.currency)),
+        'metadata[refundRecordId]': String(refund._id),
+        'metadata[bookingId]': bookingId,
+        'metadata[bookingType]': RefundBookingType.HOTEL,
+      });
+      const response = await fetch('https://api.stripe.com/v1/refunds', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.configService.getOrThrow<string>('STRIPE_SECRET_KEY')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Idempotency-Key': String(refund._id),
+        },
+        body: form,
+      });
+      const result = await response.json() as StripeRefund & { error?: { message?: string } };
+      if (!response.ok) throw new BadRequestException(result.error?.message ?? 'Payment provider rejected the refund');
+      refund.providerRefundId = result.id;
+      refund.status = result.status === 'succeeded' ? RefundStatus.SUCCEEDED : result.status === 'failed' ? RefundStatus.FAILED : RefundStatus.PROCESSING;
+      if (refund.status === RefundStatus.SUCCEEDED) {
+        refund.processedAt = new Date();
+        payment.status = alreadyRefunded + amount >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
+        if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
+        await payment.save();
+        await this.cancelHotelBookingAndReleaseRooms(booking);
+        await this.notificationsService.notify(
+          userId, NotificationType.REFUND_PROCESSED, 'Your hotel booking refund was processed.',
+          { bookingId, refundId: String(refund._id), amount, currency: payment.currency },
+        );
+        await this.auditLogsService.log({
+          actorId: userId, action: 'hotel_booking_refund_processed', targetType: 'refund',
+          targetId: String(refund._id), details: { bookingId, amount, currency: payment.currency },
+        });
+      }
+      await refund.save();
+      return refund;
+    } catch (error) {
+      refund.status = RefundStatus.FAILED;
+      refund.failureMessage = error instanceof Error ? error.message : 'Refund provider request failed';
+      refund.processedAt = new Date();
+      await refund.save();
+      if (error instanceof BadRequestException) throw error;
+      throw new ServiceUnavailableException('Refund provider is unavailable');
+    }
+  }
+
+  private async cancelHotelBookingAndReleaseRooms(booking: HotelBookingDocument) {
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const result = await this.hotelBookingModel.updateOne(
+          { _id: booking._id, status: HotelBookingStatus.CONFIRMED },
+          { $set: { status: HotelBookingStatus.CANCELLED, cancelledAt: new Date() } },
+          { session },
+        ).exec();
+        if (!result.modifiedCount) throw new ConflictException('Hotel booking state changed during cancellation');
+        await this.hotelRoomNightLockModel.deleteMany({ bookingId: booking._id }, { session }).exec();
+      });
+    } finally {
+      await session.endSession();
     }
   }
 

@@ -15,6 +15,8 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { HotelBookingsService } from './hotel-bookings.service.js';
+import { RefundsService } from '../refunds/refunds.service.js';
+import { HotelBookingStatus } from './hotel-booking.schema.js';
 class CreateHotelBookingDto {
   @ApiProperty() @IsMongoId() hotelId: string;
   @ApiProperty({ type: [String] })
@@ -39,7 +41,10 @@ class CreateHotelBookingDto {
 @UseGuards(JwtAuthGuard)
 @ApiCookieAuth('access_token')
 export class HotelBookingsController {
-  constructor(private service: HotelBookingsService) {}
+  constructor(
+    private service: HotelBookingsService,
+    private refunds: RefundsService,
+  ) {}
   @Post() create(
     @Body() dto: CreateHotelBookingDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -55,10 +60,14 @@ export class HotelBookingsController {
   ) {
     return this.service.findOne(id, user);
   }
-  @Post(':id/cancel') cancel(
+  @Post(':id/cancel') async cancel(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    const booking = await this.service.findOne(id, user);
+    if (booking.status === HotelBookingStatus.CONFIRMED) {
+      return this.refunds.requestForHotelBooking(id, user.sub);
+    }
     return this.service.cancel(id, user.sub);
   }
 }

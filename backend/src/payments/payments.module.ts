@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import {
   Payment,
@@ -14,6 +14,8 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
 import { Refund, RefundSchema } from '../refunds/schemas/refund.schema.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { HotelBookingsModule } from '../hotel-bookings/hotel-bookings.module.js';
+import { HotelBooking, HotelBookingSchema } from '../hotel-bookings/hotel-booking.schema.js';
 
 @Module({
   imports: [
@@ -24,8 +26,10 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
       },
       { name: PaymentWebhookEvent.name, schema: PaymentWebhookEventSchema },
       { name: Refund.name, schema: RefundSchema },
+      { name: HotelBooking.name, schema: HotelBookingSchema },
     ]),
     FlightBookingsModule,
+    forwardRef(() => HotelBookingsModule),
     FlightsModule,
     UsersModule,
     NotificationsModule,

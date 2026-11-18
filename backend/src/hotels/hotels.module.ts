@@ -10,6 +10,7 @@ import {
 } from './schemas/room-availability.schema.js';
 import { HotelsController } from './hotels.controller.js';
 import { HotelsService } from './hotels.service.js';
+import { HotelRoomNightLock, HotelRoomNightLockSchema } from '../hotel-bookings/hotel-booking.schema.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { HotelsService } from './hotels.service.js';
       { name: Hotel.name, schema: HotelSchema },
       { name: Room.name, schema: RoomSchema },
       { name: RoomAvailability.name, schema: RoomAvailabilitySchema },
+      { name: HotelRoomNightLock.name, schema: HotelRoomNightLockSchema },
     ]),
   ],
   controllers: [HotelsController],

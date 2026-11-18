@@ -6,12 +6,14 @@ import { BadRequestException } from '@nestjs/common';
 import { PaymentsService } from './payments.service.js';
 import { Payment } from './schemas/payment.schema.js';
 import { FlightBooking } from '../flight-bookings/schemas/flight-booking.schema.js';
+import { HotelBooking } from '../hotel-bookings/hotel-booking.schema.js';
 import { PaymentWebhookEvent } from './schemas/payment-webhook-event.schema.js';
 import { Refund } from '../refunds/schemas/refund.schema.js';
 import { FlightsService } from '../flights/flights.service.js';
 import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { HotelBookingsService } from '../hotel-bookings/hotel-bookings.service.js';
 
 describe('PaymentsService Stripe webhook verification', () => {
   let service: PaymentsService;
@@ -22,10 +24,15 @@ describe('PaymentsService Stripe webhook verification', () => {
   };
   const paymentModel = { findOne: vi.fn(), findById: vi.fn(), find: vi.fn(), updateOne: vi.fn() };
   const bookingModel = { findById: vi.fn(), findOneAndUpdate: vi.fn() };
+  const hotelBookingModel = { findById: vi.fn(), findOneAndUpdate: vi.fn(), updateOne: vi.fn() };
   const refundModel = { findOne: vi.fn(), aggregate: vi.fn() };
   const flightsService = { releaseConfirmedSeats: vi.fn().mockResolvedValue(undefined) };
   const notificationsService = { notify: vi.fn().mockResolvedValue(undefined) };
   const auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
+  const hotelBookingsService = {
+    findById: vi.fn(), getBookingForPayment: vi.fn(), markPaid: vi.fn(), markPaymentFailed: vi.fn(),
+    markRefundedCancelled: vi.fn(), reholdFailedBookingForRetry: vi.fn(), sweepExpiredHolds: vi.fn().mockResolvedValue(undefined),
+  };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -35,11 +42,13 @@ describe('PaymentsService Stripe webhook verification', () => {
         PaymentsService,
         { provide: getModelToken(Payment.name), useValue: paymentModel },
         { provide: getModelToken(FlightBooking.name), useValue: bookingModel },
+        { provide: getModelToken(HotelBooking.name), useValue: hotelBookingModel },
         { provide: getModelToken(PaymentWebhookEvent.name), useValue: webhookEventModel },
         { provide: getModelToken(Refund.name), useValue: refundModel },
         { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue(secret) } },
         { provide: FlightsService, useValue: flightsService },
         { provide: FlightBookingsService, useValue: {} },
+        { provide: HotelBookingsService, useValue: hotelBookingsService },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: AuditLogsService, useValue: auditLogsService },
       ],

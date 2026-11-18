@@ -13,6 +13,7 @@ import { RefundsService } from './refunds.service.js';
 import { UsersModule } from '../users/users.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { HotelBooking, HotelBookingSchema, HotelRoomNightLock, HotelRoomNightLockSchema } from '../hotel-bookings/hotel-booking.schema.js';
 
 @Module({
   imports: [
@@ -23,6 +24,8 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
       },
       { name: Payment.name, schema: PaymentSchema },
       { name: FlightBooking.name, schema: FlightBookingSchema },
+      { name: HotelBooking.name, schema: HotelBookingSchema },
+      { name: HotelRoomNightLock.name, schema: HotelRoomNightLockSchema },
     ]),
     forwardRef(() => FlightsModule),
     AirlinesModule,
