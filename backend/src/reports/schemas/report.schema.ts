@@ -31,7 +31,7 @@ export class Report {
 
   @Prop({
     type: String,
-    enum: ReportReason,
+    enum: Object.values(ReportReason),
     required: true,
   })
   reason!: ReportReason;
@@ -59,7 +59,7 @@ export class Report {
 
   @Prop({
     type: String,
-    enum: ReportStatus,
+    enum: Object.values(ReportStatus),
     default: ReportStatus.PENDING,
     index: true,
   })

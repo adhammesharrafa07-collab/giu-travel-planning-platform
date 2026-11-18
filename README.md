@@ -34,6 +34,8 @@ The seed is idempotent, matches airports by IATA code to preserve existing Objec
     npm run build
     npm test
 
+Hotel holds now use the shared Stripe payment and webhook flow. See [the booking and payment API guide](backend/docs/api/flight-bookings-payments.md) for hotel cancellation tiers, payment, and refund behavior. Confirm the hotel refund percentages and other numeric limits against the official requirements workbook before submission; it was not present in the project or the GIU CMS course page during this implementation.
+
 ## Member 8: itineraries and budgeting
 
 All 26 mandatory itinerary/activity/budget/sharing/search routes are described in [the Member 8 API guide](backend/docs/api/itineraries.md), including Swagger walkthrough, integration contracts and assumptions pending the official Excel workbook. Optional booking attachments and PDF export are excluded.

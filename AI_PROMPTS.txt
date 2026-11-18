@@ -1,6 +1,16 @@
 AI usage log
 ============
 
+Date: 2026-11-17
+Student: Project contributor (name to be filled by the contributor)
+Tool: OpenAI Codex
+Related requirements: Hotel booking, hotel payments/refunds, room availability, audit logs, notifications, Swagger and Milestone 1 backend completion
+
+Prompt: Review the whole project against the supplied project description and backend/member guides, implement missing work, do not push changes, and test the project in VS Code and Swagger.
+How the output was used: Integrated hotel holds with Stripe payment intents, confirmation, retries, cancellation and policy-based refunds; added structured hotel cancellation tiers, expiry cleanup, audit/notification events and room deactivation protection; corrected enum declarations that prevented Mongoose application startup; documented hotel payment and cancellation routes. The official workbook could not be located in local project/download folders or the authenticated GIU CMS course page, so exact policy percentages and workbook-specific numeric limits remain to be verified by the contributor. Changes are local and unpushed. The contributor must review and understand all submitted code.
+
+Verification: Backend production build passed; all 95 unit tests across 29 files passed; the end-to-end smoke test passed (1/1); the isolated Member 8 HTTP suite passed (13/13) against temporary local MongoDB; the airport reference-data dry-run validated eight files; and Swagger UI/OpenAPI route presence was checked locally at /api/docs and /api/docs-json. Lint completed with warnings and no errors. Stripe charge/refund execution against Stripe was not attempted because no test-mode credentials were available. VS Code GUI launch against the isolated worktree could not be completed; verification commands ran from the backend workspace. No GitHub push was performed.
+
 Date: 2026-11-13
 Student: Member 8 (student name to be filled by the contributor)
 Tool: OpenAI Codex

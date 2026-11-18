@@ -30,7 +30,7 @@ export class Notification {
 
   @Prop({
     type: String,
-    enum: NotificationType,
+    enum: Object.values(NotificationType),
     default: NotificationType.GENERAL,
     required: true,
   })

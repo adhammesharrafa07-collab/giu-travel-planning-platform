@@ -16,6 +16,7 @@ export async function createMember8Fixture({ logger = false, overrides } = {}) {
   await mkdir(temporaryDir, { recursive: true });
   process.env.TEMP = temporaryDir;
   process.env.TMP = temporaryDir;
+  process.env.MONGOMS_DOWNLOAD_DIR = temporaryDir;
   const mongo = await MongoMemoryServer.create({
     instance: { dbName: 'member8_local_verification' },
   });
