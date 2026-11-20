@@ -225,8 +225,9 @@ if (process.argv.includes('--dry-run')) {
   try {
     await mongoose.connect(uri);
     const reference = await seedReferenceData();
-    const adminCreated = await seedAdmin();
-    console.log(`Reference seed complete: ${reference.countries.length} countries, ${reference.cities.length} cities, ${reference.airports.length} airports, ${reference.attractions.length} attractions, ${reference.currencies.length} currencies; admin ${adminCreated ? 'created' : 'already present'}.`);
+    const referenceOnly = process.argv.includes('--reference-only');
+    const adminCreated = referenceOnly ? false : await seedAdmin();
+    console.log(`Reference seed complete: ${reference.countries.length} countries, ${reference.cities.length} cities, ${reference.airports.length} airports, ${reference.attractions.length} attractions, ${reference.currencies.length} currencies; admin ${referenceOnly ? 'skipped' : adminCreated ? 'created' : 'already present'}.`);
   } finally {
     await mongoose.disconnect();
   }

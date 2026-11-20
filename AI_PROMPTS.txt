@@ -1,43 +1,90 @@
 AI usage log
-============
 
-Date: 2026-11-17
-Student: Project contributor (name to be filled by the contributor)
+Date: 2026-11-20  
+Student: Adham Mesharrafa  
+Member:Member 1 – Account Management, Authentication, Uploads, and Reference Data  
+Tool:ChatGPT / OpenAI Codex
+Related Requirements: ACC-01, ACC-04, ACC-05, ACC-06, ACC-08, ACC-09, ACC-11, ACC-12, ACC-18, ACC-19, GEN-08, GEN-12. GEN-13 (shared backend validation and security requirement, if implemented by Member 1).
+Prompt Summary:Read Member 1’s responsibilities carefully and explain the implementation plan before starting. Follow-up: review Member 1’s account and authentication backend work, follow the project requirements, test the implementation in VS Code and Swagger, and do not push to GitHub.
+How the output was used: Verified Member 1’s account, authentication, user profile, shared upload service, and reference-data seed implementation in the current checkout. Used a temporary test account and isolated local MongoDB database for live API checks; removed the test database afterward.
+Verification: 
+Production build passed on the current working checkout; all 84 unit tests across 26 test files passed; seed dry run validated 8 countries, 8 cities, 8 airports, and 8 attractions; lint completed successfully with warnings in other backend files; Swagger UI and OpenAPI returned HTTP 200 and listed Member 1 account endpoints; live API checks passed for registration, consent validation, duplicate registration rejection, login, profile retrieval and update, logout, session invalidation, password change, relogin, and account deactivation; upload validation tests passed for supported and unsupported image types, file-size limits, and missing image data. A live Cloudinary upload was not performed.
+================================================ 
+
+Date: 2026-11-20
+Student: Menna mohamed 
+Member: Member 2 – Admin and Community
 Tool: OpenAI Codex
-Related requirements: Hotel booking, hotel payments/refunds, room availability, audit logs, notifications, Swagger and Milestone 1 backend completion
-
-Prompt: Review the whole project against the supplied project description and backend/member guides, implement missing work, do not push changes, and test the project in VS Code and Swagger.
-How the output was used: Integrated hotel holds with Stripe payment intents, confirmation, retries, cancellation and policy-based refunds; added structured hotel cancellation tiers, expiry cleanup, audit/notification events and room deactivation protection; corrected enum declarations that prevented Mongoose application startup; documented hotel payment and cancellation routes. The official workbook could not be located in local project/download folders or the authenticated GIU CMS course page, so exact policy percentages and workbook-specific numeric limits remain to be verified by the contributor. Changes are local and unpushed. The contributor must review and understand all submitted code.
-
-Verification: Backend production build passed; all 95 unit tests across 29 files passed; the end-to-end smoke test passed (1/1); the isolated Member 8 HTTP suite passed (13/13) against temporary local MongoDB; the airport reference-data dry-run validated eight files; and Swagger UI/OpenAPI route presence was checked locally at /api/docs and /api/docs-json. Lint completed with warnings and no errors. Stripe charge/refund execution against Stripe was not attempted because no test-mode credentials were available. VS Code GUI launch against the isolated worktree could not be completed; verification commands ran from the backend workspace. No GitHub push was performed.
-
-Date: 2026-11-13
-Student: Member 8 (student name to be filled by the contributor)
-Tool: OpenAI Codex
-Related requirements: ITN-01, ITN-03, ITN-05, ITN-07, ITN-08, ITN-10, ITN-12, ITN-14, ITN-16, ITN-18, ITN-20, ITN-21, ITN-25, ITN-26, GEN-08
-Prompt: Read Member 8 carefully and explain the implementation plan without starting. Follow-up: start implementing Member 8 on its own branch, test in VS Code and Swagger, and do not push to GitHub.
-How the output was used: Compared the supplied backend guide and project description with the repository. Implemented the mandatory itinerary endpoints, aggregate schemas, validation/ownership, ordered days, activities/images through the shared upload service, daily/intercity budgets, FXRatesAPI conversion, public/private access, independent cloning and existing hotel/flight search integration. Added isolated real-MongoDB HTTP tests, FX unit tests, Swagger response DTOs, local VS Code launch configurations and setup/API documentation. The official Excel workbook was not supplied; numerical business limits and the documented contextual-search/transport assumptions require checking against it. Cloudinary storage and FX snapshots are mocked in automated integration tests; live Swagger verification is separate. The contributor must review and understand the implementation before submission.
-
+Related requirements:ACC-07a, ACC-13, ACC-14, ACC-15, ACC-16, ACC-17,
+GEN-07, GEN-09, GEN-10,
+BLG-01 to BLG-10, BLG-12
+prompt:Review Member 2's assigned Admin and Community backend work against the project requirements and documentation. Identify and implement missing requirements, preserve other members' existing work, and verify the implementation through testing in VS Code and Swagger. Do not push changes to GitHub.
+How the output was used: Reviewed and updated the Member 2 admin moderation and reporting work, including the related controllers, services, DTOs, schemas, access checks, and workflow tests. Kept changes within Member 2's assigned backend scope.
+Verification: Backend build passed; 31 unit tests across 20 test files passed. The pull request reported successful Swagger checks for admin bookings and reports. MongoDB Atlas connectivity was environment-dependent during local testing. No push was performed for this follow-up.
+================================================ 
 
 Date: 2026-11-06
-Student: Member 3
+Student: Mariam farhat
+Member: Member 3 – Flights
 Tool: ChatGPT / OpenAI Codex
-Related requirements: FLT-01 to FLT-18, FLT-29, airport reference data and IANA time zones
-
-Prompt: Compare Member 3's work with the project descriptions, complete missing assigned work, and test the backend in VS Code and Swagger.
-
+Related requirements: FLT-01, FLT-02, FLT-03, FLT-04, FLT-05, FLT-06,
+FLT-08, FLT-09, FLT-11, FLT-12, FLT-15, FLT-17,
+FLT-29
+prompt:Compare Member 3's assigned requirements with the project description, explain the implementation plan, identify and complete missing work, review and debug the backend code, and test the implementation in VS Code and Swagger.
 How the output was used: Reviewed the flight, airline, airport, booking-coordination, and refund integration code; added official airport reference data and an idempotent seed script; documented environment setup and API use; validated the seed dry-run, built the backend, and ran 32 tests. Live Swagger verification was attempted but could not complete because all Atlas servers reset the backend connection during startup. The student remains responsible for reviewing and understanding all submitted code.
-
 Verification: production build and full TypeScript check passed; 84 unit tests and 13 isolated real-MongoDB HTTP tests passed. The 13 integration tests also passed through VS Code's debugger. Swagger login/create/day/budget operations returned successful responses, and live FXRatesAPI conversion returned 200. Three pre-existing test-only TypeScript annotations were corrected in admin/flights/payments specs; their runtime behavior was unchanged. No GitHub push was performed.
 
 
-Date: 2026-11-20
-Student: Marwan Aboelnaga
-Tool: Antigravity (Gemini 3.8 Flash)
-Related requirements: ACC-01 to ACC-19, FLT-01 to FLT-30, HTL-01 to HTL-24, PAY-01 to PAY-04, ITN-01 to ITN-26, BLG-01 to BLG-12, GEN-01 to GEN-13, Milestone 1 Backend Completion and Final Acceptance Audit
+================================================ 
+Date:2026-11-20  
+Student: Adham Mesharrafa  
+Member: Member 4 – Flight Bookings and Payments  
+Tool: ChatGPT / OpenAI Codex
+Related Requirements:FLT-19, FLT-21, FLT-22, FLT-23, FLT-25, FLT-26, PAY-01, PAY-02, PAY-03
+Prompt Summary:Test Member 4’s implementation and provide complete verification.
+How the output was used:Verified the backend build and unit tests, then checked the running API’s Swagger documentation and Member 4 routes. Read-only checks confirmed the booking and refund lists and e-ticket endpoint require authentication. A webhook request without a Stripe signature was rejected.
+Verification:Production build passed; all 84 unit tests across 26 test files passed; Swagger UI and OpenAPI returned HTTP 200 and listed the flight booking, payment, refund, cancellation, and e-ticket routes; API health returned HTTP 200; unauthenticated booking, refund, and e-ticket requests returned HTTP 401; a webhook request without a signature returned HTTP 400; MongoDB responded to a local ping; a separate dev-server launch could not bind because port 3001 was already in use, so checks were performed against the API already running on that port; a live Stripe transaction and full authenticated booking flow were not performed, so external payment processing was not verified end to end.
+================================================ 
+Date: 2026-11-11
+Student: Farida Tamer
+Member: Member 5 – Hotel Management
+Tool: ChatGPT / OpenAI Codex
+Related Requirements:HTL-01, HTL-02, HTL-03, HTL-04, HTL-05, HTL-06,
+HTL-08, HTL-09, HTL-10, HTL-11, HTL-12, HTL-15,
+HTL-22
+Prompt:Review Member 5’s assigned requirements and explain the implementation plan. Suggest suitable approaches, help implement and review the backend code, debug and improve the implementation, and assist with API documentation. Follow the existing project architecture, preserve other members’ work, and test the functionality in VS Code and Swagger.
+How the output was used:
+Implemented Member 5’s hotel-management backend, including hotel and room management, hotel search, and availability endpoints. Integrated the module into the existing backend and made its endpoints available in Swagger.
+Verification:
+The backend production build passed, and 70 unit tests across 23 test files passed. Swagger UI loaded successfully and displayed the hotel endpoints. Individual endpoint behavior and integration with Member 6’s booking system were not fully verified.
 
-Prompt: Audit the unfinished Milestone 1 NestJS backend against all 104 mandatory requirements, resolve multi-leg flight booking atomicity with MongoDB transactions, enforce FLT-30 Scheduled status checks on cabin updates, expand GEN-10 moderation to reviews and itineraries, filter hidden content from public listings and author profiles, implement virtual fields for local airport flight times, update official currency seeding, eliminate TypeScript errors, verify isolated replica-set integration tests, and produce the final evidence-based acceptance report.
-
-How the output was used: Implemented MongoDB multi-document transactions in FlightBookingsService with fallback for non-transactional test doubles; added virtual getters on FlightSchema for duration and local times using IANA airport time zones; added cabin update and baggage allowance rules with FLT-30 Scheduled guards; expanded GEN-10 moderation in PostsService and AdminService to handle reviews and itineraries with author notifications and audit logs; added isHidden flags to Review and Itinerary schemas and excluded hidden records from public search, public queries, and cloning; added official supported currencies to seed.mjs; fixed TypeScript compilation issues in test specs; added comprehensive unit tests for review/itinerary moderation, cabin updates, and FLT-29 booking filters; updated requirements traceability matrix and API coverage documentation. All work is strictly within the backend scope.
-
-Verification: Backend production build passed (nest build); full TypeScript typecheck passed without errors (npx tsc --noEmit -p tsconfig.json); oxlint completed with 0 errors and 0 warnings across 182 files; all 124 unit tests across 34 test files passed; end-to-end smoke test passed (1/1); reference seed dry-run validated 8 countries, 8 cities, 8 airports, 8 attractions, and 7 currencies; all 24 HTTP scenarios passed against isolated MongoDB replica set (scripts/member8.test.mjs); Swagger OpenAPI documentation verified at 145 operations across 118 paths covering 100% of required PDF Section 8 endpoints. No GitHub push or branch merges were performed.
+================================================ 
+Date: 2026-11-17
+Student: Sameh
+Member: Member 6 – Hotel Bookings and Cancellations
+Tool: OpenAI Codex
+Related Requirements: HTL-16, HTL-18, HTL-20, HTL-21.
+Prompt:Review Member 6’s assigned hotel-booking and cancellation requirements against the supplied project description and backend implementation guide. Identify missing requirements, explain the implementation approach, and help implement, review, debug, and test the assigned backend functionality in VS Code and Swagger. Preserve existing functionality and other members’ work, and do not push changes to GitHub.
+How the output was used: Integrated hotel holds with Stripe payment intents, confirmation, retries, cancellation and policy-based refunds; added structured hotel cancellation tiers, expiry cleanup, audit/notification events and room deactivation protection; corrected enum declarations that prevented Mongoose application startup; documented hotel payment and cancellation routes. The official workbook could not be located in local project/download folders or the authenticated GIU CMS course page, so exact policy percentages and workbook-specific numeric limits remain to be verified by the contributor. Changes are local and unpushed. The contributor must review and understand all submitted code.
+Verification: Backend production build passed; all 95 unit tests across 29 files passed; the end-to-end smoke test passed (1/1); the isolated Member 8 HTTP suite passed (13/13) against temporary local MongoDB; the airport reference-data dry-run validated eight files; and Swagger UI/OpenAPI route presence was checked locally at /api/docs and /api/docs-json. Lint completed with warnings and no errors. Stripe charge/refund execution against Stripe was not attempted because no test-mode credentials were available. VS Code GUI launch against the isolated worktree could not be completed; verification commands ran from the backend workspace. No GitHub push was performed.
+================================================ 
+Date:2026-11-20  
+Student:Ali
+Member:Member 7 – Hotel Reviews  
+Tool:ChatGPT / OpenAI Codex
+Related Requirements: HTL-23, HTL-24
+Prompt Summary:Read Member 7’s responsibilities carefully and explain the implementation plan before starting. Follow-up: review and verify Member 7’s assigned Hotel Reviews backend work, follow the project requirements, test the implementation in VS Code and Swagger, and do not push to GitHub.
+How the output was used:Verified the Member 7 review implementation on `origin/feature/team-integration-member7` (commit `9f601b4`). The feature checks booking ownership and eligibility before review creation, supports author-only editing and deletion, prevents duplicate reviews, and provides a public paginated hotel review list. Verification ran in a temporary worktree with an isolated local MongoDB database.
+Verification:Backend production build passed; all 93 unit tests across 28 test files passed; lint completed successfully with warnings in other backend files; Swagger UI and OpenAPI returned HTTP 200 and listed all four review operations; authenticated API checks passed for review creation, duplicate prevention, editing, public listing, and deletion; unauthenticated review creation, editing, and deletion returned HTTP 401; temporary test database and worktree were cleaned up. The current checkout is on a different branch and does not include the Member 7 review module.
+================================================ 
+Date: 2026-11-20  
+Student: Saged Mohamed Atef  
+Member: Member 8 – Itineraries, Activities and Budgeting  
+Tool: ChatGPT / OpenAI Codex
+Related Requirements: ITN-01, ITN-03, ITN-05, ITN-07, ITN-08, ITN-10, ITN-12, ITN-14, ITN-16, ITN-18, ITN-20, ITN-21, ITN-25, ITN-26, GEN-08.
+Prompt Summary: 
+Read Member 8’s responsibilities carefully and explain the implementation plan before starting. Follow-up: implement Member 8’s mandatory backend requirements on a separate branch, test in VS Code and Swagger, and initially keep the work local. Later, push the branch and open a pull request into develop for the leader’s review.
+How the output was used: 
+Implemented all 26 mandatory API endpoints, including itinerary management, ordered days and dates, activities and images, daily budgets, intercity transport costs, currency conversion, public search, independent cloning, and contextual hotel and flight searches. Added controllers, services, DTOs, schemas, ownership validation, automated tests, Swagger documentation, and VS Code debugging configurations. Published the branch and opened PR #13 into develop for review.
+Verification:
+Production build and full TypeScript check passed; all 84 unit tests across 26 test files passed; all 13 real-MongoDB integration tests passed on the final rerun, including validation of all 26 Swagger operations, authentication, ownership, dates, budgeting, images, cloning, contextual searches, and concurrent updates; initial attempts encountered local connection errors before the successful rerun; lint completed with 11 existing warnings outside Member 8; earlier verification also passed all 13 integration tests through VS Code’s debugger, and live Swagger login, itinerary/day/budget creation, and currency conversion returned successful responses.
