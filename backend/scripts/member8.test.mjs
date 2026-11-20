@@ -1070,6 +1070,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const intentId = 'pi_' + randomUUID();
   const intent = { id: intentId, amount: 35000, currency: 'usd', metadata: { bookingId: next._id, bookingType: 'hotel' } };
   const calls = [];
+  let stripeRefundStatus = 'succeeded';
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push(path);
@@ -1081,7 +1082,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     }
     assert.equal(path, '/v1/refunds');
     assert.equal(init.body.get('amount'), '17500');
-    return Response.json({ id: 're_' + randomUUID(), status: 'succeeded' });
+    return Response.json({ id: 're_' + randomUUID(), status: stripeRefundStatus });
   };
   try {
     const created = await send('post', bookPath + '/payments/intent', {}).expect(201);
@@ -1092,6 +1093,14 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     const signature = createHmac('sha256', webhookKey).update(timestamp + '.' + payload).digest('hex');
     const deliver = () => api.post('/api/payments/webhook').set('stripe-signature', 't=' + timestamp + ',v1=' + signature)
       .type('application/json').send(payload).expect(201);
+    const deliverWebhook = async event => {
+      const body = JSON.stringify(event);
+      const eventTimestamp = String(Math.floor(Date.now() / 1000));
+      const eventSignature = createHmac('sha256', webhookKey).update(eventTimestamp + '.' + body).digest('hex');
+      return api.post('/api/payments/webhook')
+        .set('stripe-signature', 't=' + eventTimestamp + ',v1=' + eventSignature)
+        .type('application/json').send(body).expect(201);
+    };
     await deliver();
     assert.equal((await deliver()).body.duplicate, true);
     const saved = (await send('get', bookPath).expect(200)).body;
@@ -1121,12 +1130,19 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     } finally {
       await bookings.updateOne({ _id: new Types.ObjectId(next._id) }, { $set: { checkIn: new Date(stay.checkIn) } });
     }
+    stripeRefundStatus = 'pending';
     const cancelled = (await send('post', bookPath + '/cancel').expect(201)).body;
     assert.equal(cancelled.amount, 175);
-    assert.equal(cancelled.status, 'succeeded');
+    assert.equal(cancelled.status, 'processing');
     assert.equal((await send('get', bookPath).expect(200)).body.status, 'cancelled');
     assert.equal((await send('get', '/api/refunds/' + cancelled._id).expect(200)).body.amount, 175);
     assert.equal((await available()).count, 2);
+    await deliverWebhook({ id: 'evt_' + randomUUID(), type: 'refund.updated', data: { object: {
+      id: cancelled.providerRefundId, status: 'succeeded', metadata: { refundRecordId: cancelled._id },
+    } } });
+    assert.equal((await send('get', '/api/refunds/' + cancelled._id).expect(200)).body.status, 'succeeded');
+    assert.equal((await send('get', '/api/payments/' + paymentId).expect(200)).body.status, 'partially_refunded');
+    assert.equal((await send('get', bookPath).expect(200)).body.status, 'cancelled');
     assert.deepEqual(calls, ['/v1/payment_intents', '/v1/refunds']);
     await manage('delete', roomPath).expect(409);
     await manage('patch', roomPath, { isActive: false }).expect(200);
@@ -1233,6 +1249,8 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
   assert.equal((await api.get('/api/flights/' + scarce._id).expect(200)).body.cabins[0].availableSeats, 1);
   const intents = new Map();
   const refunds = [];
+  let stripeRefundStatus = 'succeeded';
+  let rejectStripeRefund = false;
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.STRIPE_SECRET_KEY;
   process.env.STRIPE_SECRET_KEY = 'isolated-provider-double';
@@ -1242,7 +1260,8 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const form = init.body;
     if (pathname === '/v1/refunds') {
       refunds.push(Number(form.get('amount')));
-      return Response.json({ id: 're_' + randomUUID(), status: 'succeeded' });
+      if (rejectStripeRefund) return Response.json({ error: { message: 'Refund rejected by fixture' } }, { status: 400 });
+      return Response.json({ id: 're_' + randomUUID(), status: stripeRefundStatus });
     }
     if (pathname === '/v1/payment_intents') {
       const intent = { id: 'pi_' + randomUUID(), client_secret: 'fixture-only', status: 'requires_payment_method',
@@ -1291,8 +1310,26 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const generic = (await send('post', '/api/payments', { bookingType: 'flight', bookingId: separate._id }).expect(201)).body.payment;
     intents.get(generic.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + generic._id + '/confirm').expect(201);
-    await send('post', bookingPath + '/' + separate._id + '/refunds', { reason: 'Fixture cancellation' }).expect(201);
+    stripeRefundStatus = 'pending';
+    const pendingRefund = (await send('post', bookingPath + '/' + separate._id + '/refunds', { reason: 'Fixture cancellation' }).expect(201)).body;
+    assert.equal(pendingRefund.status, 'processing');
+    assert.equal((await send('get', bookingPath + '/' + separate._id).expect(200)).body.status, 'cancelled');
+    stripeRefundStatus = 'succeeded';
     assert.deepEqual(refunds, [22200, 7200]);
+    const rejected = await createPayable(single);
+    const rejectedPayment = (await send('post', '/api/payments', { bookingId: rejected._id }).expect(201)).body.payment;
+    intents.get(rejectedPayment.providerPaymentIntentId).status = 'succeeded';
+    await send('post', paymentPath + rejectedPayment._id + '/confirm').expect(201);
+    const rejectedPath = bookingPath + '/' + rejected._id;
+    const rejectedQuote = (await send('get', rejectedPath + '/refund-quote').expect(200)).body;
+    rejectStripeRefund = true;
+    await send('post', rejectedPath + '/cancel-confirmed', {
+      confirm: true, expectedRefundAmount: rejectedQuote.amount,
+    }).expect(400);
+    rejectStripeRefund = false;
+    assert.equal((await send('get', rejectedPath).expect(200)).body.status, 'confirmed');
+    const rejectedRefund = await fixture.connection.collection('refunds').findOne({ bookingId: new Types.ObjectId(rejected._id) });
+    assert.equal(rejectedRefund.status, 'failed');
     await manage('put', airlinePath + '/cancellation-policy', {
       rules: [{ hoursBeforeDeparture: 0, refundPercentage: 0 }], refundPercentageAfterDeparture: 0,
     }).expect(200);
@@ -1310,7 +1347,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     assert.equal(zero.cancelled, true);
     assert.equal(await assignments.countDocuments(seat), 0);
     assert.equal((await send('get', nonrefundablePath).expect(200)).body.status, 'cancelled');
-    assert.deepEqual(refunds, [22200, 7200]);
+    assert.deepEqual(refunds, [22200, 7200, 7200]);
     const abandoned = await createPayable(single);
     const pending = (await send('post', '/api/payments', { bookingId: abandoned._id }).expect(201)).body.payment;
     await send('post', paymentPath + pending._id + '/cancel').expect(201);
