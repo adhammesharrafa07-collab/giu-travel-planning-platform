@@ -77,6 +77,8 @@ export class Itinerary {
   @Prop({ required: true }) startDate: string;
   @Prop({ type: String, enum: Object.values(Visibility), default: Visibility.PRIVATE })
   visibility: Visibility;
+  @Prop({ type: Boolean, default: false, index: true })
+  isHidden: boolean;
   @Prop({ type: Types.ObjectId, default: null })
   clonedFrom: Types.ObjectId | null;
   @Prop({ type: Types.ObjectId, default: null })

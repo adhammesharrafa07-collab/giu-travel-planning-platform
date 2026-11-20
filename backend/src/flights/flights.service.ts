@@ -100,7 +100,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     ).exec();
   }
 
-  async reserveSeats(flightId: string, cabinClass: string, seatCount: number) {
+  async reserveSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
     if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
       throw new BadRequestException('Invalid flight or seat count');
     }
@@ -118,7 +118,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
           'cabins.$.heldSeats': seatCount,
         },
       },
-      { returnDocument: 'after' },
+      { returnDocument: 'after', session },
     ).exec();
 
     if (!flight) {
@@ -132,7 +132,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     return { flight, cabin };
   }
 
-  async releaseHeldSeats(flightId: string, cabinClass: string, seatCount: number) {
+  async releaseHeldSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
     if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
       return;
     }
@@ -148,10 +148,11 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
           'cabins.$.heldSeats': -seatCount,
         },
       },
+      { session },
     ).exec();
   }
 
-  async confirmHeldSeats(flightId: string, cabinClass: string, seatCount: number) {
+  async confirmHeldSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
     if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
       throw new BadRequestException('Invalid flight or seat count');
     }
@@ -162,6 +163,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
         cabins: { $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } } },
       },
       { $inc: { 'cabins.$.heldSeats': -seatCount } },
+      { session },
     ).exec();
 
     if (!result.modifiedCount) {
@@ -729,9 +731,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (flight.status === FlightStatus.CANCELLED) {
+    if (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date()) {
       throw new BadRequestException(
-        'Cannot add cabins to a cancelled flight',
+        'Only future Scheduled flights can be edited',
       );
     }
 
@@ -807,9 +809,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (flight.status === FlightStatus.CANCELLED) {
+    if (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date()) {
       throw new BadRequestException(
-        'Cannot update cabins of a cancelled flight',
+        'Only future Scheduled flights can be edited',
       );
     }
 
@@ -863,6 +865,14 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
 
     if (dto.currency !== undefined) {
       cabin.currency = dto.currency;
+    }
+
+    if (dto.freeBaggageCount !== undefined) {
+      cabin.freeBaggageCount = dto.freeBaggageCount;
+    }
+
+    if (dto.maxWeightKgPerBag !== undefined) {
+      cabin.maxWeightKgPerBag = dto.maxWeightKgPerBag;
     }
 
     const updatedFlight = await flight.save();
@@ -969,7 +979,10 @@ async getBookingsForFlight(
   }
 
   return this.flightBookingModel
-    .find({ 'legs.flightId': new Types.ObjectId(flightId), status: FlightBookingStatus.CONFIRMED })
+    .find({
+      'legs.flightId': new Types.ObjectId(flightId),
+      status: { $in: [FlightBookingStatus.CONFIRMED, FlightBookingStatus.CANCELLED] },
+    })
     .sort({ createdAt: -1 })
     .exec();
 }

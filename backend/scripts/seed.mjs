@@ -155,6 +155,16 @@ async function seedReferenceData() {
     cityId: record.city_id,
   }));
 
+  const supportedCurrencies = [
+    { code: 'USD', name: 'US Dollar', symbol: '$' },
+    { code: 'EUR', name: 'Euro', symbol: '€' },
+    { code: 'GBP', name: 'British Pound', symbol: '£' },
+    { code: 'EGP', name: 'Egyptian Pound', symbol: 'E£' },
+    { code: 'AED', name: 'UAE Dirham', symbol: 'AED' },
+    { code: 'SAR', name: 'Saudi Riyal', symbol: 'SAR' },
+    { code: 'JPY', name: 'Japanese Yen', symbol: '¥' },
+  ];
+
   const results = await Promise.all([
     seedCollection('countries', countries.map((record) => ({
       code: record.code.toUpperCase(),
@@ -171,9 +181,10 @@ async function seedReferenceData() {
       attractionId: attractions[index].attraction_id,
       ...record,
     })), 'attractionId'),
+    seedCollection('currencies', supportedCurrencies, 'code'),
   ]);
 
-  return { countries, cities, airports, attractions, results };
+  return { countries, cities, airports, attractions, currencies: supportedCurrencies, results };
 }
 
 async function seedAdmin() {
@@ -207,15 +218,16 @@ async function seedAdmin() {
 
 if (process.argv.includes('--dry-run')) {
   const reference = await seedReferenceDataDryRun();
-  console.log(`Validated ${reference.countries} countries, ${reference.cities} cities, ${reference.airports} airports and ${reference.attractions} attractions.`);
+  console.log(`Validated ${reference.countries} countries, ${reference.cities} cities, ${reference.airports} airports, ${reference.attractions} attractions and ${reference.currencies} currencies.`);
 } else {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error('MONGODB_URI is required. Copy .env.example to backend/.env and configure it.');
   try {
     await mongoose.connect(uri);
     const reference = await seedReferenceData();
-    const adminCreated = await seedAdmin();
-    console.log(`Reference seed complete: ${reference.countries.length} countries, ${reference.cities.length} cities, ${reference.airports.length} airports, ${reference.attractions.length} attractions; admin ${adminCreated ? 'created' : 'already present'}.`);
+    const referenceOnly = process.argv.includes('--reference-only');
+    const adminCreated = referenceOnly ? false : await seedAdmin();
+    console.log(`Reference seed complete: ${reference.countries.length} countries, ${reference.cities.length} cities, ${reference.airports.length} airports, ${reference.attractions.length} attractions, ${reference.currencies.length} currencies; admin ${referenceOnly ? 'skipped' : adminCreated ? 'created' : 'already present'}.`);
   } finally {
     await mongoose.disconnect();
   }
@@ -248,5 +260,5 @@ async function seedReferenceDataDryRun() {
   for (const attraction of attractions) {
     if (!cityIds.has(attraction.city_id)) throw new Error(`Attraction ${attraction.attraction_id} references unknown city ${attraction.city_id}.`);
   }
-  return { countries: countries.length, cities: cities.length, airports: airports.length, attractions: attractions.length };
+  return { countries: countries.length, cities: cities.length, airports: airports.length, attractions: attractions.length, currencies: 7 };
 }

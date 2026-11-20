@@ -21,6 +21,7 @@ describe('HotelBookingsService lifecycle', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     const now = new Date('2026-11-20T12:00:00.000Z');
 
@@ -55,11 +56,13 @@ describe('HotelBookingsService lifecycle', () => {
       {} as never,
       connection as never,
       {} as never,
+      {} as never,
     );
 
     await expect(service.markPaid(confirmed._id, '507f1f77bcf86cd799439014')).resolves.toBe(confirmed);
 
-    const update = findOneAndUpdate.mock.calls[0][1] as { $set: { bookingReference: string; status: string } };
+    const calls = findOneAndUpdate.mock.calls as unknown as Array<[unknown, { $set: { bookingReference: string; status: string } }]>;
+    const update = calls[0]![1];
     expect(update.$set.status).toBe('confirmed');
     expect(update.$set.bookingReference).toMatch(/^HT-[0-9A-F]{10}$/);
     expect(locksUpdateMany).toHaveBeenCalledOnce();
@@ -87,6 +90,7 @@ describe('HotelBookingsService lifecycle', () => {
     };
     const service = new HotelBookingsService(
       bookings as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

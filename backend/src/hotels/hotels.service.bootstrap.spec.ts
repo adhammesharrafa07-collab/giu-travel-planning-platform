@@ -1,7 +1,6 @@
 import { Connection, Model } from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { User } from '../users/schemas/user.schema.js';
-import { ModeratorAssignment } from '../admin/schemas/moderator-assignment.schema.js';
 import { Hotel } from './schemas/hotel.schema.js';
 import { Room } from './schemas/room.schema.js';
 import { RoomAvailability } from './schemas/room-availability.schema.js';
@@ -19,11 +18,11 @@ describe('HotelsService administrator hotel creation', () => {
     hotelCreate.mockResolvedValue(hotel);
     service = new HotelsService(
       { create: hotelCreate } as unknown as Model<Hotel>,
-      {} as Model<Room>,
-      {} as Model<RoomAvailability>,
+      {} as unknown as Model<Room>,
+      {} as unknown as Model<RoomAvailability>,
       {} as any,
-      {} as Model<User>,
-      {} as Model<ModeratorAssignment>,
+      {} as unknown as Model<User>,
+      {} as any,
       {} as any,
       { collection: vi.fn(() => ({ findOne: cityFindOne })) } as unknown as Connection,
       {} as any,

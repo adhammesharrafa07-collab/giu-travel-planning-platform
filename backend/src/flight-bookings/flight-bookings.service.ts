@@ -135,89 +135,199 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       if (dto.legs.some((leg) => selectedSeats.filter((seat) => seat.flightId === leg.flightId).length !== leg.seatCount))
         throw new BadRequestException('Select one seat for each passenger on every leg, or omit seat selection');
     }
-    let createdBooking: FlightBookingDocument | null = null;
-    const reserved: Array<{ flightId: string; cabinClass: string; seatCount: number }> = [];
-    try {
-      const legs = [];
-      let totalPrice = 0;
-      let currency: string | undefined;
+    const hasTx = typeof this.flightBookingModel.db?.startSession === 'function';
+    if (hasTx) {
+      const session = await this.flightBookingModel.db.startSession();
+      try {
+        let createdBooking: FlightBookingDocument | null = null;
+        await session.withTransaction(async () => {
+          const legs = [];
+          let totalPrice = 0;
+          let currency: string | undefined;
 
-      for (const leg of dto.legs) {
-        const { flight, cabin } = await this.flightsService.reserveSeats(
-          leg.flightId,
-          leg.cabinClass,
-          leg.seatCount,
-        );
-        reserved.push(leg);
-        if (flight.status !== FlightStatus.SCHEDULED) {
-          throw new BadRequestException('Flight is not available for booking');
-        }
-        if (cabin.currency.toUpperCase() !== 'USD') {
-          throw new BadRequestException('All prices must use the platform currency (USD)');
-        }
-        if (currency && currency !== cabin.currency.toUpperCase()) {
-          throw new BadRequestException('All flight legs must use the same currency');
-        }
-        const flightDetails = leg.flightId === dto.legs[0]!.flightId
-          ? outbound
-          : await this.flightsService.findById(leg.flightId);
-        const airline = flightDetails.airlineId as unknown as {
-          baggagePolicy?: { extraBagPrice?: number; maxExtraBagsPerPassenger?: number } | null;
-        };
-        const detailCabin = flightDetails.cabins.find((item: { class: string }) => item.class === leg.cabinClass);
-        const extraBagPrice = airline?.baggagePolicy?.extraBagPrice ?? 0;
-        const maxExtraBags = airline?.baggagePolicy?.maxExtraBagsPerPassenger ?? 0;
-        const baggageFee = calculateExtraBaggageFee(
-          passengers,
-          maxExtraBags,
-          detailCabin?.maxWeightKgPerBag ?? 0,
-          extraBagPrice,
-        );
-        currency = cabin.currency.toUpperCase();
-        totalPrice += calculatePassengerFare(
-          cabin.price,
-          passengers.map((passenger) => passenger.passengerType),
-        ) + baggageFee;
-        legs.push({
-          flightId: new Types.ObjectId(leg.flightId),
-          cabinClass: leg.cabinClass,
-          seatCount: leg.seatCount,
-          unitPrice: cabin.price,
-          baggageFee,
-          currency: cabin.currency,
+          for (const leg of dto.legs) {
+            const { flight, cabin } = await this.flightsService.reserveSeats(
+              leg.flightId,
+              leg.cabinClass,
+              leg.seatCount,
+              session,
+            );
+            if (flight.status !== FlightStatus.SCHEDULED) {
+              throw new BadRequestException('Flight is not available for booking');
+            }
+            if (cabin.currency.toUpperCase() !== 'USD') {
+              throw new BadRequestException('All prices must use the platform currency (USD)');
+            }
+            if (currency && currency !== cabin.currency.toUpperCase()) {
+              throw new BadRequestException('All flight legs must use the same currency');
+            }
+            const flightDetails = leg.flightId === dto.legs[0]!.flightId
+              ? outbound
+              : await this.flightsService.findById(leg.flightId);
+            const airline = flightDetails.airlineId as unknown as {
+              baggagePolicy?: { extraBagPrice?: number; maxExtraBagsPerPassenger?: number } | null;
+            };
+            const detailCabin = flightDetails.cabins.find((item: { class: string }) => item.class === leg.cabinClass);
+            const extraBagPrice = airline?.baggagePolicy?.extraBagPrice ?? 0;
+            const maxExtraBags = airline?.baggagePolicy?.maxExtraBagsPerPassenger ?? 0;
+            const baggageFee = calculateExtraBaggageFee(
+              passengers,
+              maxExtraBags,
+              detailCabin?.maxWeightKgPerBag ?? 0,
+              extraBagPrice,
+            );
+            currency = cabin.currency.toUpperCase();
+            totalPrice += calculatePassengerFare(
+              cabin.price,
+              passengers.map((passenger) => passenger.passengerType),
+            ) + baggageFee;
+            legs.push({
+              flightId: new Types.ObjectId(leg.flightId),
+              cabinClass: leg.cabinClass,
+              seatCount: leg.seatCount,
+              unitPrice: cabin.price,
+              baggageFee,
+              currency: cabin.currency,
+            });
+          }
+
+          const rows = await this.flightBookingModel.create(
+            [
+              {
+                userId: new Types.ObjectId(userId),
+                legs,
+                passengers: passengers.map((passenger) =>
+                  Object.assign({}, passenger, {
+                    dateOfBirth: new Date(passenger.dateOfBirth),
+                    extraBagWeightsKg: passenger.extraBagWeightsKg ?? [],
+                  }),
+                ),
+                totalPrice,
+                currency: currency ?? 'USD',
+                status: FlightBookingStatus.HELD,
+                holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS),
+                policiesSnapshot: await this.buildPoliciesSnapshot(dto.legs),
+                selectedSeats: selectedSeats.map((seat) => ({
+                  flightId: new Types.ObjectId(seat.flightId),
+                  passengerIndex: seat.passengerIndex,
+                  seatNumber: seat.seatNumber.toUpperCase(),
+                })),
+              },
+            ],
+            { session },
+          );
+          createdBooking = rows[0]!;
+          if (selectedSeats.length) {
+            await this.flightBookingModel.db.collection('flightseatreservations').insertMany(
+              selectedSeats.map((seat) => ({
+                flightId: new Types.ObjectId(seat.flightId),
+                seatNumber: seat.seatNumber.toUpperCase(),
+                passengerIndex: seat.passengerIndex,
+                bookingId: createdBooking!._id,
+                createdAt: new Date(),
+              })),
+              { session },
+            );
+          }
         });
+        return createdBooking!;
+      } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+          throw new ConflictException('That seat was selected by another booking');
+        }
+        throw error;
+      } finally {
+        await session.endSession();
       }
+    } else {
+      let createdBooking: FlightBookingDocument | null = null;
+      const reserved: Array<{ flightId: string; cabinClass: string; seatCount: number }> = [];
+      try {
+        const legs = [];
+        let totalPrice = 0;
+        let currency: string | undefined;
 
-      createdBooking = await this.flightBookingModel.create({
-        userId: new Types.ObjectId(userId),
-        legs,
-        passengers: passengers.map((passenger) =>
-          Object.assign({}, passenger, {
-            dateOfBirth: new Date(passenger.dateOfBirth),
-            extraBagWeightsKg: passenger.extraBagWeightsKg ?? [],
-          }),
-        ),
-        totalPrice,
-        currency: currency ?? 'USD',
-        status: FlightBookingStatus.HELD,
-        holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS),
-        policiesSnapshot: await this.buildPoliciesSnapshot(dto.legs),
-        selectedSeats: selectedSeats.map((seat) => ({ flightId: new Types.ObjectId(seat.flightId), passengerIndex: seat.passengerIndex, seatNumber: seat.seatNumber.toUpperCase() })),
-      });
-      if (selectedSeats.length) await this.flightBookingModel.db.collection('flightseatreservations').insertMany(selectedSeats.map((seat) => ({ flightId: new Types.ObjectId(seat.flightId), seatNumber: seat.seatNumber.toUpperCase(), passengerIndex: seat.passengerIndex, bookingId: createdBooking!._id, createdAt: new Date() })));
-      return createdBooking;
-    } catch (error) {
-      if (createdBooking) {
-        await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: createdBooking._id });
-        await this.flightBookingModel.deleteOne({ _id: createdBooking._id }).exec();
+        for (const leg of dto.legs) {
+          const { flight, cabin } = await this.flightsService.reserveSeats(
+            leg.flightId,
+            leg.cabinClass,
+            leg.seatCount,
+          );
+          reserved.push(leg);
+          if (flight.status !== FlightStatus.SCHEDULED) {
+            throw new BadRequestException('Flight is not available for booking');
+          }
+          if (cabin.currency.toUpperCase() !== 'USD') {
+            throw new BadRequestException('All prices must use the platform currency (USD)');
+          }
+          if (currency && currency !== cabin.currency.toUpperCase()) {
+            throw new BadRequestException('All flight legs must use the same currency');
+          }
+          const flightDetails = leg.flightId === dto.legs[0]!.flightId
+            ? outbound
+            : await this.flightsService.findById(leg.flightId);
+          const airline = flightDetails.airlineId as unknown as {
+            baggagePolicy?: { extraBagPrice?: number; maxExtraBagsPerPassenger?: number } | null;
+          };
+          const detailCabin = flightDetails.cabins.find((item: { class: string }) => item.class === leg.cabinClass);
+          const extraBagPrice = airline?.baggagePolicy?.extraBagPrice ?? 0;
+          const maxExtraBags = airline?.baggagePolicy?.maxExtraBagsPerPassenger ?? 0;
+          const baggageFee = calculateExtraBaggageFee(
+            passengers,
+            maxExtraBags,
+            detailCabin?.maxWeightKgPerBag ?? 0,
+            extraBagPrice,
+          );
+          currency = cabin.currency.toUpperCase();
+          totalPrice += calculatePassengerFare(
+            cabin.price,
+            passengers.map((passenger) => passenger.passengerType),
+          ) + baggageFee;
+          legs.push({
+            flightId: new Types.ObjectId(leg.flightId),
+            cabinClass: leg.cabinClass,
+            seatCount: leg.seatCount,
+            unitPrice: cabin.price,
+            baggageFee,
+            currency: cabin.currency,
+          });
+        }
+
+        createdBooking = await this.flightBookingModel.create({
+          userId: new Types.ObjectId(userId),
+          legs,
+          passengers: passengers.map((passenger) =>
+            Object.assign({}, passenger, {
+              dateOfBirth: new Date(passenger.dateOfBirth),
+              extraBagWeightsKg: passenger.extraBagWeightsKg ?? [],
+            }),
+          ),
+          totalPrice,
+          currency: currency ?? 'USD',
+          status: FlightBookingStatus.HELD,
+          holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS),
+          policiesSnapshot: await this.buildPoliciesSnapshot(dto.legs),
+          selectedSeats: selectedSeats.map((seat) => ({ flightId: new Types.ObjectId(seat.flightId), passengerIndex: seat.passengerIndex, seatNumber: seat.seatNumber.toUpperCase() })),
+        });
+        if (selectedSeats.length && this.flightBookingModel.db?.collection) {
+          await this.flightBookingModel.db.collection('flightseatreservations').insertMany(selectedSeats.map((seat) => ({ flightId: new Types.ObjectId(seat.flightId), seatNumber: seat.seatNumber.toUpperCase(), passengerIndex: seat.passengerIndex, bookingId: createdBooking!._id, createdAt: new Date() })));
+        }
+        return createdBooking;
+      } catch (error) {
+        if (createdBooking) {
+          if (this.flightBookingModel.db?.collection) {
+            await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: createdBooking._id });
+          }
+          await this.flightBookingModel.deleteOne({ _id: createdBooking._id }).exec();
+        }
+        await Promise.all(
+          reserved.map((leg) =>
+            this.flightsService.releaseHeldSeats(leg.flightId, leg.cabinClass, leg.seatCount),
+          ),
+        );
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) throw new ConflictException('That seat was selected by another booking');
+        throw error;
       }
-      await Promise.all(
-        reserved.map((leg) =>
-          this.flightsService.releaseHeldSeats(leg.flightId, leg.cabinClass, leg.seatCount),
-        ),
-      );
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) throw new ConflictException('That seat was selected by another booking');
-      throw error;
     }
   }
 
@@ -260,7 +370,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     return { bookings, groups, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
-  async findByIdForUser(bookingId: string, userId: string) {
+  async findByIdForUser(bookingId: string, userId: string, populateFlights = false) {
     if (
       !Types.ObjectId.isValid(bookingId) ||
       !Types.ObjectId.isValid(userId)
@@ -269,12 +379,25 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.expireHolds(userId);
-    return this.flightBookingModel
+    const query = this.flightBookingModel
       .findOne({
         _id: new Types.ObjectId(bookingId),
         userId: new Types.ObjectId(userId),
-      })
-      .exec();
+      });
+
+    if (populateFlights) {
+      query.populate({
+        path: 'legs.flightId',
+        select: 'flightNumber departureTime arrivalTime originAirportId destinationAirportId airlineId cabins status departureLocalDate',
+        populate: [
+          { path: 'originAirportId', select: 'code name city country timeZone' },
+          { path: 'destinationAirportId', select: 'code name city country timeZone' },
+          { path: 'airlineId', select: 'name code logo cancellationPolicy baggagePolicy' },
+        ],
+      });
+    }
+
+    return query.exec();
   }
 
   async cancelForUser(bookingId: string, userId: string, allowPendingPayment = false) {
@@ -418,26 +541,63 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(paymentId)) {
       throw new NotFoundException('Booking not found');
     }
-    const booking = await this.flightBookingModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
-      { $set: {
-        status: FlightBookingStatus.CONFIRMED,
-        paymentId: new Types.ObjectId(paymentId),
-        bookingReference: randomBytes(5).toString('hex').toUpperCase(),
-        eTicketNumber: `ET-${randomBytes(6).toString('hex').toUpperCase()}`,
-        confirmedAt: new Date(),
-      } },
-      { returnDocument: 'after' },
-    ).exec();
-    if (booking) {
-      await Promise.all(booking.legs.map((leg) =>
-        this.flightsService.confirmHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-      ));
-      return booking;
+    const hasTx = typeof this.flightBookingModel.db?.startSession === 'function';
+    if (hasTx) {
+      const session = await this.flightBookingModel.db.startSession();
+      try {
+        let resultBooking: FlightBookingDocument | null = null;
+        await session.withTransaction(async () => {
+          const booking = await this.flightBookingModel.findOneAndUpdate(
+            { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+            { $set: {
+              status: FlightBookingStatus.CONFIRMED,
+              paymentId: new Types.ObjectId(paymentId),
+              bookingReference: randomBytes(5).toString('hex').toUpperCase(),
+              eTicketNumber: `ET-${randomBytes(6).toString('hex').toUpperCase()}`,
+              confirmedAt: new Date(),
+            } },
+            { returnDocument: 'after', session },
+          ).exec();
+          if (booking) {
+            for (const leg of booking.legs) {
+              await this.flightsService.confirmHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount, session);
+            }
+            resultBooking = booking;
+            return;
+          }
+          const current = await this.flightBookingModel.findById(bookingId).session(session).exec();
+          if (current?.status === FlightBookingStatus.CONFIRMED && String(current.paymentId) === paymentId) {
+            resultBooking = current;
+            return;
+          }
+          throw new ConflictException('Booking hold expired before it could be paid');
+        });
+        return resultBooking!;
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      const booking = await this.flightBookingModel.findOneAndUpdate(
+        { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+        { $set: {
+          status: FlightBookingStatus.CONFIRMED,
+          paymentId: new Types.ObjectId(paymentId),
+          bookingReference: randomBytes(5).toString('hex').toUpperCase(),
+          eTicketNumber: `ET-${randomBytes(6).toString('hex').toUpperCase()}`,
+          confirmedAt: new Date(),
+        } },
+        { returnDocument: 'after' },
+      ).exec();
+      if (booking) {
+        await Promise.all(booking.legs.map((leg) =>
+          this.flightsService.confirmHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
+        ));
+        return booking;
+      }
+      const current = await this.flightBookingModel.findById(bookingId).exec();
+      if (current?.status === FlightBookingStatus.CONFIRMED && String(current.paymentId) === paymentId) return current;
+      throw new ConflictException('Booking hold expired before it could be paid');
     }
-    const current = await this.flightBookingModel.findById(bookingId).exec();
-    if (current?.status === FlightBookingStatus.CONFIRMED && String(current.paymentId) === paymentId) return current;
-    throw new ConflictException('Booking hold expired before it could be paid');
   }
 
   async calculateRefund(bookingId: string) {

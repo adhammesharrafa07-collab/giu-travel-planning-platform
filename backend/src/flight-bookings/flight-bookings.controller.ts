@@ -51,7 +51,7 @@ export class FlightBookingsController {
   @Get(':id')
   @ApiOperation({ summary: 'Get a flight booking owned by the current user' })
   async findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    const booking = await this.flightBookingsService.findByIdForUser(id, user.sub);
+    const booking = await this.flightBookingsService.findByIdForUser(id, user.sub, true);
     if (!booking) {
       throw new NotFoundException('Booking not found');
     }

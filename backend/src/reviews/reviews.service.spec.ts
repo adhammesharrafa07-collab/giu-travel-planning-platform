@@ -88,7 +88,7 @@ describe('ReviewsService', () => {
 
     const review = await service.create(
       bookingId,
-      { sub: userId, email: 'user@example.com', role: 'tourist' },
+      { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
       dto,
     );
 
@@ -106,7 +106,8 @@ describe('ReviewsService', () => {
           sub: new Types.ObjectId().toString(),
           email: 'other@example.com',
           role: 'tourist',
-        },
+          sid: 'test-session',
+        } as any,
         { rating: 5, comment: 'Good' },
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -116,7 +117,7 @@ describe('ReviewsService', () => {
     await expect(
       service.create(
         bookingId,
-        { sub: userId, email: 'user@example.com', role: 'tourist' },
+        { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
         { rating: 5, comment: '   ' },
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -128,7 +129,7 @@ describe('ReviewsService', () => {
     await expect(
       service.create(
         bookingId,
-        { sub: userId, email: 'user@example.com', role: 'tourist' },
+        { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
         { rating: 5, comment: 'Good' },
       ),
     ).rejects.toBeInstanceOf(ConflictException);
@@ -143,7 +144,7 @@ describe('ReviewsService', () => {
     await expect(
       service.create(
         bookingId,
-        { sub: userId, email: 'user@example.com', role: 'tourist' },
+        { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
         { rating: 5, comment: 'Good' },
       ),
     ).rejects.toBeInstanceOf(ConflictException);

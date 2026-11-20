@@ -146,6 +146,7 @@ The scenarios exercised both booking histories, role-specific admin and moderato
 | `POST /api/hotels/{id}/rooms/{roomId}/availability` | 201 |
 | `PATCH /api/hotels/{id}/rooms/{roomId}/availability` | 200 |
 | `GET /api/hotels/{id}/availability` | 200 |
+| `GET /api/hotels/{id}/calendar` | 200 |
 | `POST /api/hotels/{id}/rooms` | 201 |
 | `PATCH /api/hotels/{id}/rooms/{roomId}` | 200 |
 | `DELETE /api/hotels/{id}/rooms/{roomId}` | 200 |

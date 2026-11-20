@@ -51,7 +51,11 @@ export class FlightCabin {
 export const FlightCabinSchema =
   SchemaFactory.createForClass(FlightCabin);
 
-@Schema({ timestamps: true })
+@Schema({
+  timestamps: true,
+  toJSON: { virtuals: true },
+  toObject: { virtuals: true },
+})
 export class Flight {
   // Optional for legacy Atlas records; CreateFlightDto requires it for new flights.
   @Prop({ required: false, trim: true, uppercase: true })
@@ -113,3 +117,50 @@ FlightSchema.index(
     },
   },
 );
+
+FlightSchema.virtual('durationMinutes').get(function (this: FlightDocument) {
+  if (this.departureTime && this.arrivalTime) {
+    return Math.round((new Date(this.arrivalTime).getTime() - new Date(this.departureTime).getTime()) / 60000);
+  }
+  return undefined;
+});
+
+FlightSchema.virtual('localDepartureTime').get(function (this: FlightDocument) {
+  const origin = this.originAirportId as any;
+  if (this.departureTime && origin?.timeZone) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', {
+        timeZone: origin.timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(new Date(this.departureTime)).replace(' ', 'T');
+    } catch {
+      return new Date(this.departureTime).toISOString();
+    }
+  }
+  return undefined;
+});
+
+FlightSchema.virtual('localArrivalTime').get(function (this: FlightDocument) {
+  const dest = this.destinationAirportId as any;
+  if (this.arrivalTime && dest?.timeZone) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', {
+        timeZone: dest.timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(new Date(this.arrivalTime)).replace(' ', 'T');
+    } catch {
+      return new Date(this.arrivalTime).toISOString();
+    }
+  }
+  return undefined;
+});

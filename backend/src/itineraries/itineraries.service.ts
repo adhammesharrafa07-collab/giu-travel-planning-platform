@@ -212,7 +212,7 @@ export class ItinerariesService {
   async list(query: ItineraryListQueryDto, ownerId?: string) {
     const filter: Record<string, unknown> = ownerId
       ? { ownerId: this.id(ownerId) }
-      : { visibility: Visibility.PUBLIC };
+      : { visibility: Visibility.PUBLIC, isHidden: { $ne: true } };
     if (query.q)
       filter.title = {
         $regex: query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
@@ -248,7 +248,7 @@ export class ItinerariesService {
   }
   async getPublic(id: string) {
     const doc = await this.model
-      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC })
+      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC, isHidden: { $ne: true } })
       .exec();
     if (!doc) throw new NotFoundException('Public itinerary not found');
     return this.view(doc);
@@ -631,7 +631,7 @@ export class ItinerariesService {
   }
   async clone(id: string, ownerId: string) {
     const source = await this.model
-      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC })
+      .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC, isHidden: { $ne: true } })
       .exec();
     if (!source) throw new NotFoundException('Public itinerary not found');
     const copiedImages: { publicId: string }[] = [];
