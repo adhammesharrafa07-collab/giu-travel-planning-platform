@@ -3,10 +3,12 @@ import {
   UnauthorizedException,
   ConflictException,
   HttpException,
+  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { UsersService } from '../users/users.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -16,6 +18,7 @@ import {
   UserRole,
   UserStatus,
 } from '../users/schemas/user.schema.js';
+import { MailService } from '../mail/mail.service.js';
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
@@ -28,7 +31,8 @@ export class AuthService {
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
-  ) {}
+    @Optional() private readonly mailService?: MailService,
+ ) {}
 
   async register(registerDto: RegisterDto) {
     const email = registerDto.email.toLowerCase().trim();
@@ -39,6 +43,9 @@ export class AuthService {
       throw new ConflictException('Email is already registered');
     }
 
+    const verificationEnabled = process.env.EMAIL_VERIFICATION_ENABLED === 'true';
+    if (verificationEnabled && !this.mailService?.isConfigured()) throw new ServiceUnavailableException('Email verification is enabled but SMTP is not configured.');
+    const verificationToken = verificationEnabled ? randomBytes(32).toString('hex') : null;
     const hashedPassword = await bcrypt.hash(registerDto.password, 12);
 
     const user = await this.usersService.create({
@@ -49,10 +56,17 @@ export class AuthService {
       phone: null,
       preferredCurrency: 'USD',
       termsAcceptedAt: new Date(),
+      emailVerified: !verificationEnabled,
+      emailVerificationTokenHash: verificationToken ? this.hashToken(verificationToken) : null,
+      emailVerificationExpiresAt: verificationToken ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null,
     });
 
+    if (verificationToken) {
+      try { await this.mailService!.sendVerification(email, `${process.env.PUBLIC_API_URL ?? 'http://localhost:3001'}/api/auth/verify-email?token=${verificationToken}`); }
+      catch (error) { await this.usersService.deleteById(user._id.toString()); throw error; }
+    }
     const userObject = user.toObject();
-    const { password: _password, ...safeUser } = userObject;
+    const { password: _password, emailVerificationTokenHash: _verifyHash, emailVerificationExpiresAt: _verifyExpiry, passwordResetTokenHash: _resetHash, passwordResetExpiresAt: _resetExpiry, ...safeUser } = userObject;
 
     return safeUser;
   }
@@ -74,6 +88,8 @@ export class AuthService {
     if (user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('This account is no longer active.');
     }
+
+    if (process.env.EMAIL_VERIFICATION_ENABLED === 'true' && user.emailVerified === false) throw new UnauthorizedException('Verify your email before logging in.');
 
     const now = new Date();
     if (user.lockUntil && user.lockUntil > now) {
@@ -253,6 +269,34 @@ export class AuthService {
     };
   }
 
+  async verifyEmail(token: string) {
+    if (!token?.trim()) throw new UnauthorizedException('Verification token is required.');
+    const user = await this.usersService.findByEmailVerificationHash(this.hashToken(token));
+    if (!user || !user.emailVerificationExpiresAt || user.emailVerificationExpiresAt <= new Date())
+      throw new UnauthorizedException('Verification token is invalid or expired.');
+    await this.usersService.markEmailVerified(user._id.toString());
+    return { message: 'Email verified successfully.' };
+  }
+
+  async forgotPassword(email: string) {
+    if (!this.mailService?.isConfigured()) throw new ServiceUnavailableException('SMTP is not configured.');
+    const user = await this.usersService.findByEmail(email.toLowerCase().trim());
+    if (user) {
+      const token = randomBytes(32).toString('hex');
+      await this.usersService.setPasswordResetToken(user._id.toString(), this.hashToken(token), new Date(Date.now() + 30 * 60 * 1000));
+      await this.mailService.sendPasswordReset(user.email, `${process.env.FRONTEND_URL ?? 'http://localhost:3000'}/reset-password?token=${token}`);
+    }
+    return { message: 'If the email is registered, password reset instructions have been sent.' };
+  }
+
+  async resetPassword(token: string, newPassword: string) {
+    if (!token?.trim() || newPassword.length < 8) throw new UnauthorizedException('Reset token or password is invalid.');
+    const user = await this.usersService.findByPasswordResetHash(this.hashToken(token));
+    if (!user || !user.passwordResetExpiresAt || user.passwordResetExpiresAt <= new Date())
+      throw new UnauthorizedException('Reset token is invalid or expired.');
+    await this.usersService.updatePassword(user._id.toString(), await bcrypt.hash(newPassword, 12));
+    return { message: 'Password reset successfully. Please log in again.' };
+  }
   async changePassword(
     userId: string,
     changePasswordDto: ChangePasswordDto,

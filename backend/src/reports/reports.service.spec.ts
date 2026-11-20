@@ -68,7 +68,7 @@ describe('ReportsService review workflow', () => {
           moderatorNote: 'reviewed',
         }),
       },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     );
     expect(auditLogs.log).toHaveBeenCalledWith(
       expect.objectContaining({

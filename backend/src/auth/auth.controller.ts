@@ -10,6 +10,7 @@ import {
   UseGuards,
   Req,
   UnauthorizedException,
+  Query,
 } from '@nestjs/common';
 
 import {
@@ -24,6 +25,8 @@ import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { EmailRequestDto } from './dto/email-request.dto.js';
+import { ResetPasswordTokenDto } from './dto/token.dto.js';
 
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
@@ -123,6 +126,25 @@ export class AuthController {
     return { user: result.user };
   }
 
+  @Get('verify-email')
+  @ApiOperation({ summary: 'Verify an email address using its expiring token' })
+  verifyEmail(@Query('token') token: string) {
+    return this.authService.verifyEmail(token);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send password-reset instructions' })
+  forgotPassword(@Body() dto: EmailRequestDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reset a password using its expiring email token' })
+  resetPassword(@Body() dto: ResetPasswordTokenDto) {
+    return this.authService.resetPassword(dto.token, dto.newPassword);
+  }
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({

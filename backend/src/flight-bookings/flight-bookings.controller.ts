@@ -6,17 +6,20 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FlightBookingsService } from './flight-bookings.service.js';
 import { CreateFlightBookingDto } from './dto/create-flight-booking.dto.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { ConfirmFlightCancellationDto } from './dto/confirm-flight-cancellation.dto.js';
+import { ChangeFlightDto } from './dto/change-flight.dto.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @ApiTags('Flight Bookings')
 @Controller('flight-bookings')
@@ -39,8 +42,10 @@ export class FlightBookingsController {
 
   @Get()
   @ApiOperation({ summary: 'List the current user’s flight bookings' })
-  findMine(@CurrentUser() user: AuthenticatedUser) {
-    return this.flightBookingsService.findAllByUser(user.sub);
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  findMine(@CurrentUser() user: AuthenticatedUser, @Query() pagination: PaginationDto) {
+    return this.flightBookingsService.findAllByUser(user.sub, pagination);
   }
 
   @Get(':id')
@@ -83,6 +88,11 @@ export class FlightBookingsController {
     return this.flightBookingsService.cancelConfirmedForUser(id, user.sub, dto.expectedRefundAmount);
   }
 
+  @Post(':id/change-flight')
+  @ApiOperation({ summary: 'Change a flight leg on an unpaid held booking' })
+  changeFlight(@Param('id') id: string, @Body() dto: ChangeFlightDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.flightBookingsService.changeFlightForUser(id, user.sub, dto.legIndex, dto.flightId);
+  }
   @Post(':id/cancel')
   @ApiOperation({ summary: 'Cancel an unpaid booking and release its held seats' })
   cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {

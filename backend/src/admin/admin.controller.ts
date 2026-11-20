@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -16,14 +17,16 @@ import type { Request } from 'express';
 
 import { AdminService } from './admin.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
-import { UserRole } from '../users/schemas/user.schema.js';
+import { UserRole, UserStatus } from '../users/schemas/user.schema.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { AdminBookingsQueryDto } from './dto/admin-bookings-query.dto.js';
+import { AdminAccountsQueryDto } from './dto/admin-accounts-query.dto.js';
 import { CreateModeratorDto } from './dto/create-moderator.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ModerateContentDto } from './dto/moderate-content.dto.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -43,16 +46,21 @@ export class AdminController {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
+  @Get('analytics')
+  @ApiOperation({ summary: 'Get backend platform analytics (admin only)' })
+  getAnalytics() {
+    return this.adminService.getAnalytics();
+  }
   @Get('accounts')
-  @ApiOperation({ summary: 'Get all user accounts (admin only)' })
+  @ApiOperation({ summary: 'Search and filter paginated user accounts (admin only)' })
   @ApiResponse({
     status: 200,
     description: 'Accounts retrieved successfully',
   })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  getAccounts() {
-    return this.adminService.getAccounts();
+  getAccounts(@Query() query: AdminAccountsQueryDto) {
+    return this.adminService.getAccounts(query);
   }
 
   @Get('bookings')
@@ -64,14 +72,15 @@ export class AdminController {
 
   @Get('audit-logs')
   @ApiOperation({ summary: 'Get all audit logs (admin only)' })
+  @ApiResponse({ status: 200, description: 'Paginated audit logs retrieved successfully' })
   @ApiResponse({
     status: 200,
     description: 'Audit logs retrieved successfully',
   })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  getAuditLogs() {
-    return this.auditLogsService.findAll();
+  getAuditLogs(@Query() pagination: PaginationDto) {
+    return this.auditLogsService.findAll(pagination);
   }
 
   @Post('moderators')
@@ -159,7 +168,7 @@ export class AdminController {
     return this.adminService.changeAccountStatus(
       adminId,
       userId,
-      'SUSPENDED' as import('../users/schemas/user.schema.js').UserStatus,
+      UserStatus.SUSPENDED,
     );
   }
 
@@ -187,7 +196,7 @@ export class AdminController {
     return this.adminService.changeAccountStatus(
       adminId,
       userId,
-      'ACTIVE' as import('../users/schemas/user.schema.js').UserStatus,
+      UserStatus.ACTIVE,
     );
   }
 
@@ -240,6 +249,7 @@ export class AdminController {
   }
 
   @Post('users/:id/reset-password')
+  @HttpCode(200)
   @ApiOperation({ summary: 'Reset a user password (admin only)' })
   @ApiBody({
     schema: {

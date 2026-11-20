@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 
 import {
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiCreatedResponse,
   ApiOperation,
   ApiQuery,
@@ -19,7 +19,7 @@ import {
 
 import { ReportsService } from './reports.service.js';
 import { CreateReportDto } from './dto/create-report.dto.js';
-import { ReviewReportDto } from './dto/review-report.dto.js';
+import { ReportsQueryDto, ReviewReportDto } from './dto/review-report.dto.js';
 
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
@@ -32,7 +32,7 @@ import { UserRole } from '../users/schemas/user.schema.js';
 import { ReportStatus } from './schemas/report.schema.js';
 
 @ApiTags('Reports')
-@ApiBearerAuth()
+@ApiCookieAuth('access_token')
 @Controller('reports')
 @UseGuards(JwtAuthGuard)
 export class ReportsController {
@@ -56,8 +56,10 @@ export class ReportsController {
     required: false,
     enum: ReportStatus,
   })
-  findAll(@Query('status') status?: ReportStatus) {
-    return this.reportsService.findAll(status);
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  findAll(@Query() query: ReportsQueryDto) {
+    return this.reportsService.findAll(query.status, query);
   }
 
   @Get(':id')

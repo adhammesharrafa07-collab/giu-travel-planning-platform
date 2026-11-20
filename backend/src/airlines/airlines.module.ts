@@ -6,6 +6,7 @@ import { AirlinesController } from './airlines.controller.js';
 import { AirlinesService } from './airlines.service.js';
 import { Airline, AirlineSchema } from './schemas/airline.schema.js';
 import { UsersModule } from '../users/users.module.js';
+import { UploadsModule } from '../uploads/uploads.module.js';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { UsersModule } from '../users/users.module.js';
       { name: Airline.name, schema: AirlineSchema },
     ]),
     UsersModule,
+    UploadsModule,
     AuditLogsModule,
   ],
   controllers: [AirlinesController],

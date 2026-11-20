@@ -20,7 +20,7 @@ describe('UploadsService', () => {
 
   it('accepts a supported image and uses the platform upload folder', async () => {
     cloudinary.uploadImage.mockResolvedValue({ imageUrl: 'https://cdn.example/image.webp', publicId: 'image-1' });
-    const image = { buffer: Buffer.from('image'), mimetype: 'image/webp', size: 5 };
+    const image = { buffer: Buffer.from('image'), mimetype: 'image/jpeg', size: 5 };
 
     await expect(service.saveImage(image)).resolves.toEqual({
       imageUrl: 'https://cdn.example/image.webp', publicId: 'image-1',
@@ -30,7 +30,7 @@ describe('UploadsService', () => {
 
   it.each([
     [undefined, 'An image file is required.'],
-    [{ buffer: Buffer.from('image'), mimetype: 'image/gif', size: 5 }, 'Only JPEG, PNG, and WebP images are allowed.'],
+    [{ buffer: Buffer.from('image'), mimetype: 'image/gif', size: 5 }, 'Only JPEG and PNG images are allowed.'],
     [{ buffer: Buffer.alloc(5 * 1024 * 1024 + 1), mimetype: 'image/png', size: 5 * 1024 * 1024 + 1 }, 'Image size must not exceed 5 MB.'],
   ])('rejects invalid image input', async (image, message) => {
     await expect(service.saveImage(image as never)).rejects.toThrow(message);

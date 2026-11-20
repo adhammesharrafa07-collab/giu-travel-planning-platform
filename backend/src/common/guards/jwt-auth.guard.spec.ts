@@ -1,7 +1,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -28,6 +28,7 @@ describe('JwtAuthGuard', () => {
     const request = {
       cookies: token ? { access_token: token } : {},
       user: undefined,
+      path: '/api/hotels',
     } as unknown as AuthenticatedRequest;
 
     const context = {
@@ -124,5 +125,18 @@ describe('JwtAuthGuard', () => {
     await expect(guard.canActivate(context)).rejects.toThrow(
       UnauthorizedException,
     );
+  });
+
+  it('requires temporary-password accounts to change it before protected actions', async () => {
+    jwtService.verifyAsync.mockResolvedValue(payload);
+    usersService.touchAuthSession.mockResolvedValue({
+      _id: { toString: () => payload.sub },
+      email: payload.email,
+      role: payload.role,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: true,
+    });
+    const { context } = createContext('valid-token');
+    await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
   });
 });

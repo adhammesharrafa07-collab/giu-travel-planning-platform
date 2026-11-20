@@ -2,41 +2,20 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
   IsDateString,
-  IsEnum,
   IsMongoId,
-  IsNumber,
-  IsOptional,
-  IsString,
   Matches,
-  Min,
   ValidateNested,
   ArrayMinSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CabinClass } from '../schemas/flight.schema.js';
-
-export class CreateFlightCabinDto {
-  @ApiProperty({ enum: CabinClass, example: CabinClass.ECONOMY })
-  @IsEnum(CabinClass)
-  class: CabinClass;
-
-  @ApiProperty({ example: 180, minimum: 1 })
-  @IsNumber()
-  @Min(1)
-  capacity: number;
-
-  @ApiProperty({ example: 250, minimum: 0 })
-  @IsNumber()
-  @Min(0)
-  price: number;
-
-  @ApiProperty({ example: 'USD', default: 'USD' })
-  @IsOptional()
-  @IsString()
-  currency = 'USD';
-}
+import { CreateFlightCabinDto } from './create-flight-cabin.dto.js';
+export { CreateFlightCabinDto } from './create-flight-cabin.dto.js';
 
 export class CreateFlightDto {
+  @ApiProperty({ example: 'GIU204' })
+  @Matches(/^[A-Za-z0-9-]{2,12}$/)
+  flightNumber: string;
+
   @ApiProperty({ example: '507f1f77bcf86cd799439011' })
   @IsMongoId()
   airlineId: string;

@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -19,6 +20,9 @@ import { CreateReviewDto } from './dto/create-review.dto.js';
 import { ReviewListDto } from './dto/review-list.dto.js';
 import { UpdateReviewDto } from './dto/update-review.dto.js';
 import { Review, ReviewDocument } from './schemas/review.schema.js';
+import { UsersService } from '../users/users.service.js';
+import { UserRole } from '../users/schemas/user.schema.js';
+import { ReviewReplyDto } from './dto/review-reply.dto.js';
 
 @Injectable()
 export class ReviewsService {
@@ -27,6 +31,7 @@ export class ReviewsService {
     private readonly reviewModel: Model<ReviewDocument>,
     @Inject(BOOKING_ELIGIBILITY)
     private readonly bookingEligibility: BookingEligibilityService,
+    @Optional() private readonly usersService?: UsersService,
   ) {}
 
   async create(
@@ -97,6 +102,22 @@ export class ReviewsService {
     return review.save();
   }
 
+  async reply(reviewId: string, user: AuthenticatedUser, dto: ReviewReplyDto) {
+    const review = await this.findByIdOrThrow(reviewId);
+    const moderator = await this.usersService?.findById(user.sub);
+    if (!moderator || moderator.role !== UserRole.HOTEL_MODERATOR ||
+        String(moderator.assignedHotel ?? '') !== String(review.hotelId)) {
+      throw new ForbiddenException('Only the assigned hotel moderator may reply');
+    }
+    const text = dto.text.trim();
+    if (!text) throw new BadRequestException('Reply cannot be blank');
+    review.moderatorReply = {
+      text,
+      moderatorId: new Types.ObjectId(user.sub),
+      repliedAt: new Date(),
+    };
+    return review.save();
+  }
   async remove(reviewId: string, user: AuthenticatedUser): Promise<void> {
     const review = await this.findByIdOrThrow(reviewId);
     this.assertAuthor(review, user.sub);
@@ -106,10 +127,7 @@ export class ReviewsService {
   async listByHotel(
     hotelId: string,
     query: ReviewListDto,
-  ): Promise<{
-    data: ReviewDocument[];
-    pagination: { page: number; limit: number; total: number; pages: number };
-  }> {
+  ) {
     this.assertObjectId(hotelId, 'hotel ID');
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
@@ -117,13 +135,33 @@ export class ReviewsService {
     const sort = this.getSort(query.sort);
     const filter = { hotelId: new Types.ObjectId(hotelId) };
 
-    const [data, total] = await Promise.all([
-      this.reviewModel.find(filter).sort(sort).skip(skip).limit(limit).exec(),
-      this.reviewModel.countDocuments(filter).exec(),
-    ]);
+    const [result] = await this.reviewModel.aggregate<{
+      data: (Review & { authorName: string })[];
+      summary: { total: number; averageRating: number }[];
+    }>([
+      { $match: filter },
+      { $sort: { ...sort, _id: -1 } },
+      { $facet: {
+        data: [
+          { $skip: skip },
+          { $limit: limit },
+          { $lookup: {
+            from: 'users', localField: 'authorId', foreignField: '_id',
+            pipeline: [{ $project: { _id: 0, name: 1 } }], as: 'author',
+          } },
+          { $set: { authorName: { $ifNull: [{ $first: '$author.name' }, 'Deleted user'] } } },
+          { $unset: 'author' },
+        ],
+        summary: [{ $group: { _id: null, total: { $sum: 1 }, averageRating: { $avg: '$rating' } } }],
+      } },
+    ]).exec();
+    const summary = result?.summary[0];
+    const total = summary?.total ?? 0;
 
     return {
-      data,
+      data: result?.data ?? [],
+      averageRating: summary?.averageRating ?? null,
+      ratingCount: total,
       pagination: {
         page,
         limit,

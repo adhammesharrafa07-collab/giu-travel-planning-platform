@@ -24,6 +24,7 @@ import { Refund, RefundBookingType, RefundStatus } from './schemas/refund.schema
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationType } from '../notifications/schemas/notification.schema.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 import { HotelBooking, HotelBookingDocument, HotelBookingStatus, HotelRoomNightLock } from '../hotel-bookings/hotel-booking.schema.js';
 
 interface StripeRefund {
@@ -92,7 +93,16 @@ export class RefundsService {
     const alreadyRefunded = completedRefunds[0]?.total ?? 0;
     const eligibleAmount = forceFullRefund ? payment.amount : await this.calculateEligibleRefund(booking);
     const amount = Math.min(eligibleAmount, Math.max(0, payment.amount - alreadyRefunded));
-    if (amount <= 0) throw new ConflictException('The airline cancellation policy does not allow a refund');
+    if (amount <= 0) {
+      const cancelled = await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
+      if (!cancelled) throw new ConflictException('Flight booking state changed during cancellation');
+      await this.notificationsService.notify(userId, NotificationType.BOOKING_CANCELLED,
+        'Your flight booking was cancelled. The accepted policy provides no refund.',
+        { bookingId, refundAmount: 0, currency: payment.currency });
+      await this.auditLogsService.log({ actorId: userId, action: 'flight_booking_cancelled',
+        targetType: 'flight_booking', targetId: bookingId, details: { refundAmount: 0 } });
+      return { cancelled: true, refundAmount: 0, currency: payment.currency };
+    }
 
     const refund = await this.refundModel.create({
       paymentId: payment._id,
@@ -137,13 +147,7 @@ export class RefundsService {
         payment.status = cumulative >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
         if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
         await payment.save();
-        await this.bookingModel.updateOne(
-          { _id: booking._id, status: FlightBookingStatus.CONFIRMED },
-          { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
-        ).exec();
-        await Promise.all(booking.legs.map((leg) =>
-          this.flightsService.releaseConfirmedSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-        ));
+        await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
       }
       await refund.save();
       if (refund.status === RefundStatus.SUCCEEDED) {
@@ -169,7 +173,12 @@ export class RefundsService {
     }
   }
 
-  async requestForHotelBooking(bookingId: string, userId: string) {
+  async quoteHotelCancellation(bookingId: string, userId: string) {
+    const { amount, payment } = await this.getHotelCancellationDetails(bookingId, userId);
+    return { amount, currency: payment.currency };
+  }
+
+  private async getHotelCancellationDetails(bookingId: string, userId: string) {
     if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId))
       throw new NotFoundException('Hotel booking not found');
     const booking = await this.hotelBookingModel.findOne({
@@ -178,6 +187,9 @@ export class RefundsService {
     if (!booking) throw new NotFoundException('Hotel booking not found');
     if (booking.status !== HotelBookingStatus.CONFIRMED || !booking.paymentId)
       throw new ConflictException('Only confirmed, paid hotel bookings can be cancelled');
+    const hoursBeforeCheckIn = (booking.checkIn.getTime() - Date.now()) / 3_600_000;
+    if (hoursBeforeCheckIn <= 0)
+      throw new ConflictException('A confirmed stay can only be cancelled before the check-in date');
     const payment = await this.paymentModel.findOne({
       _id: booking.paymentId,
       userId: booking.ownerId,
@@ -196,12 +208,16 @@ export class RefundsService {
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]).exec();
     const alreadyRefunded = completedRefunds[0]?.total ?? 0;
-    const hoursBeforeCheckIn = (booking.checkIn.getTime() - Date.now()) / 3_600_000;
     const rule = (booking.cancellationPolicySnapshot?.rules ?? [])
       .filter((item) => item.hoursBeforeCheckIn <= hoursBeforeCheckIn)
       .sort((a, b) => b.hoursBeforeCheckIn - a.hoursBeforeCheckIn)[0];
-    const percentage = hoursBeforeCheckIn > 0 ? (rule?.refundPercentage ?? 0) : 0;
-    const amount = Math.min(payment.amount * percentage / 100, Math.max(0, payment.amount - alreadyRefunded));
+    const tierAmount = Math.round(payment.amount * (rule?.refundPercentage ?? 0)) / 100;
+    const amount = Math.min(tierAmount, Math.max(0, payment.amount - alreadyRefunded));
+    return { booking, payment, intentId: payment.providerPaymentIntentId, alreadyRefunded, amount };
+  }
+
+  async requestForHotelBooking(bookingId: string, userId: string) {
+    const { booking, payment, intentId, alreadyRefunded, amount } = await this.getHotelCancellationDetails(bookingId, userId);
 
     if (amount <= 0) {
       await this.cancelHotelBookingAndReleaseRooms(booking);
@@ -230,7 +246,7 @@ export class RefundsService {
     });
     try {
       const form = new URLSearchParams({
-        payment_intent: payment.providerPaymentIntentId,
+        payment_intent: intentId,
         amount: String(this.toMinorUnits(amount, payment.currency)),
         'metadata[refundRecordId]': String(refund._id),
         'metadata[bookingId]': bookingId,
@@ -302,9 +318,17 @@ export class RefundsService {
     );
   }
 
-  async findForUser(userId: string) {
+  async findForUser(userId: string, pagination: PaginationDto = new PaginationDto()) {
     if (!Types.ObjectId.isValid(userId)) throw new BadRequestException('Invalid user ID');
-    return this.refundModel.find({ userId: new Types.ObjectId(userId) }).sort({ createdAt: -1 }).exec();
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    const filter = { userId: new Types.ObjectId(userId) };
+    const [items, total] = await Promise.all([
+      this.refundModel.find(filter).sort({ createdAt: -1 })
+        .skip((page - 1) * limit).limit(limit).exec(),
+      this.refundModel.countDocuments(filter).exec(),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   async findOneForUser(refundId: string, userId: string) {
@@ -336,30 +360,25 @@ export class RefundsService {
   }
 
   private async calculateEligibleRefund(booking: FlightBookingDocument) {
-    let eligible = 0;
+    const outbound = booking.legs[0];
+    if (!outbound) throw new ConflictException('The booking has no outbound flight');
     const snapshot = booking.policiesSnapshot as unknown as {
       legs?: Array<{ flightId: string; cancellationPolicy?: { rules?: Array<{ hoursBeforeDeparture: number; refundPercentage: number }>; refundPercentageAfterDeparture?: number } | null }>;
     };
-    for (const leg of booking.legs) {
-      const flight = await this.flightsService.findById(String(leg.flightId));
-      let policy = snapshot.legs?.find((item) => item.flightId === String(leg.flightId))?.cancellationPolicy;
-      if (!policy) {
-        const airlineId = (flight.airlineId as unknown as { _id?: Types.ObjectId })._id ?? flight.airlineId;
-        policy = (await this.airlinesService.findById(String(airlineId))).cancellationPolicy;
-      }
-      if (!policy) continue;
-
-      const hoursUntilDeparture = (new Date(flight.departureTime).getTime() - Date.now()) / 3_600_000;
-      let percentage = policy.refundPercentageAfterDeparture ?? 0;
-      if (hoursUntilDeparture >= 0) {
-        const applicable = [...(policy.rules ?? [])]
-          .sort((a, b) => b.hoursBeforeDeparture - a.hoursBeforeDeparture)
-          .find((rule) => hoursUntilDeparture >= rule.hoursBeforeDeparture);
-        percentage = applicable?.refundPercentage ?? 0;
-      }
-      eligible += leg.unitPrice * leg.seatCount * percentage / 100;
+    const flightId = String(outbound.flightId);
+    const flight = await this.flightsService.findById(flightId);
+    const saved = snapshot?.legs?.find((leg) => leg.flightId === flightId);
+    let policy = saved?.cancellationPolicy;
+    if (!saved) {
+      const airlineId = (flight.airlineId as unknown as { _id?: Types.ObjectId })._id ?? flight.airlineId;
+      policy = (await this.airlinesService.findById(String(airlineId))).cancellationPolicy;
     }
-    return Math.round(eligible * 100) / 100;
+    const hours = (new Date(flight.departureTime).getTime() - Date.now()) / 3_600_000;
+    const tier = [...(policy?.rules ?? [])]
+      .sort((a, b) => b.hoursBeforeDeparture - a.hoursBeforeDeparture)
+      .find((rule) => hours >= rule.hoursBeforeDeparture);
+    const percentage = hours < 0 ? policy?.refundPercentageAfterDeparture : tier?.refundPercentage;
+    return Math.round(booking.totalPrice * (percentage ?? 0)) / 100;
   }
 
   private toMinorUnits(amount: number, currency: string) {

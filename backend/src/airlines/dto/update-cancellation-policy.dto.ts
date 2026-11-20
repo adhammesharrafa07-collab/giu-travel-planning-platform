@@ -3,7 +3,6 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
   IsNumber,
-  IsNotEmpty,
   Max,
   Min,
   ValidateNested,

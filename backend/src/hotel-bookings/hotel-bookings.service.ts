@@ -4,15 +4,17 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
+import { randomBytes } from 'node:crypto';
 import type { Connection, Model } from 'mongoose';
 import { HotelsService } from '../hotels/hotels.service.js';
 import { Room } from '../hotels/schemas/room.schema.js';
-import { parseHotelDate } from '../hotels/utils/hotel-availability.util.js';
 import { UsersService } from '../users/users.service.js';
 import { UserRole } from '../users/schemas/user.schema.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -24,9 +26,11 @@ import {
   HotelBookingStatus,
   HotelRoomNightLock,
 } from './hotel-booking.schema.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @Injectable()
-export class HotelBookingsService {
+export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
+  private lifecycleTimer: ReturnType<typeof setInterval> | undefined;
   constructor(
     @InjectModel(HotelBooking.name) private bookings: Model<HotelBooking>,
     @InjectModel(HotelRoomNightLock.name)
@@ -39,6 +43,19 @@ export class HotelBookingsService {
     private readonly notifications: NotificationsService,
     private readonly auditLogs: AuditLogsService,
   ) {}
+
+  onModuleInit() {
+    this.lifecycleTimer = setInterval(() => {
+      void this.sweepBookingLifecycle().catch((error: unknown) => {
+        console.error('Unable to update hotel booking lifecycle:', error);
+      });
+    }, 30_000);
+    this.lifecycleTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.lifecycleTimer) clearInterval(this.lifecycleTimer);
+  }
   private oid(id: string, label: string) {
     if (!Types.ObjectId.isValid(id))
       throw new BadRequestException('Invalid ' + label + ' ID');
@@ -81,13 +98,22 @@ export class HotelBookingsService {
   async sweepExpiredHolds() {
     await this.expire();
   }
+
+  async sweepBookingLifecycle(now = new Date()) {
+    await this.expire();
+    await this.bookings.updateMany(
+      { status: HotelBookingStatus.CONFIRMED, checkOut: { $lte: now } },
+      { $set: { status: HotelBookingStatus.COMPLETED, completedAt: now } },
+    ).exec();
+  }
   async create(
     dto: {
       hotelId: string;
       roomIds: string[];
       checkIn: string;
       checkOut: string;
-      guests: number;
+      roomGuests: Array<{ roomId: string; adults: number; childrenAges: number[] }>;
+      guests?: number;
       policyAccepted: boolean;
     },
     ownerId: string,
@@ -102,55 +128,70 @@ export class HotelBookingsService {
       throw new BadRequestException(
         'Hotel cancellation policy must be accepted',
       );
-    const checkIn = parseHotelDate(dto.checkIn),
-      checkOut = parseHotelDate(dto.checkOut);
-    if (checkOut <= checkIn)
-      throw new BadRequestException('Check-out must be after check-in');
+    const { start: checkIn, end: checkOut } = this.hotels.validateStay(dto.checkIn, dto.checkOut);
     const hotel = await this.hotels.getHotelById(dto.hotelId),
       currency = await this.hotels.getBookingCurrency(dto.hotelId),
       ids = dto.roomIds.map((x) => this.oid(x, 'room'));
-    const rooms = await this.rooms
-      .find({ _id: { $in: ids }, hotelId: hotel._id, isActive: true })
-      .exec();
-    if (rooms.length !== ids.length)
-      throw new BadRequestException(
-        'Selected rooms must belong to this hotel and be active',
-      );
-    if (rooms.reduce((n, r) => n + r.capacity, 0) < dto.guests)
-      throw new BadRequestException(
-        'Selected rooms do not have enough capacity',
-      );
     await this.expire();
-    for (const room of rooms)
-      if (!(await this.hotels.isRoomAvailable(String(room._id), checkIn, checkOut)))
-        throw new ConflictException('A selected room is unavailable');
-    const roomQuotes = await Promise.all(rooms.map(async (room) => ({
-      room,
-      nightlyPrices: await this.hotels.getRoomNightlyPrices(String(room._id), checkIn, checkOut),
-    })));
-    const quotedTotal = roomQuotes.reduce(
-      (sum, quote) => sum + quote.nightlyPrices.reduce((roomTotal, price) => roomTotal + price, 0),
-      0,
-    );
     const holdExpiresAt = new Date(Date.now() + holdDurationMs);
     const s = await this.connection.startSession();
     let booking: any;
     try {
       await s.withTransaction(async () => {
+        await this.hotels.checkBookingInventory(hotel._id, ids, checkIn, checkOut, s);
+        const rooms = await this.rooms
+          .find({ _id: { $in: ids }, hotelId: hotel._id, isActive: true })
+          .session(s).exec();
+        if (rooms.length !== ids.length)
+          throw new BadRequestException(
+            'Selected rooms must belong to this hotel and be active',
+          );
+        const assignments = new Map(dto.roomGuests.map((assignment) => [assignment.roomId, assignment]));
+        if (assignments.size !== ids.length || ids.some((id) => !assignments.has(String(id))))
+          throw new BadRequestException('Provide one guest allocation for every selected room');
+        let totalGuests = 0;
+        let totalAdults = 0;
+        for (const room of rooms) {
+          const assignment = assignments.get(String(room._id));
+          if (!assignment || !Number.isInteger(assignment.adults) || assignment.adults < 0 ||
+              !Array.isArray(assignment.childrenAges) ||
+              assignment.childrenAges.some((age) => !Number.isInteger(age) || age < 0 || age > 17))
+            throw new BadRequestException('Invalid room guest allocation');
+          const roomGuestCount = assignment.adults + assignment.childrenAges.length;
+          if (roomGuestCount < 1 || roomGuestCount > room.capacity)
+            throw new BadRequestException('Room guests must fit within room occupancy');
+          totalAdults += assignment.adults;
+          totalGuests += roomGuestCount;
+        }
+        if (totalAdults < 1)
+          throw new BadRequestException('A hotel reservation must include at least one adult');
+        if (dto.guests !== undefined && dto.guests !== totalGuests)
+          throw new BadRequestException('Guest total does not match room allocations');
+        const roomQuotes = [];
+        for (const room of rooms) {
+          const nightlyPrices = await this.hotels.getRoomNightlyPrices(String(room._id), checkIn, checkOut, s);
+          roomQuotes.push({ room, allocation: assignments.get(String(room._id))!, nightlyPrices });
+        }
+        const quotedTotal = roomQuotes.reduce(
+          (sum, quote) => sum + quote.nightlyPrices.reduce((roomTotal, price) => roomTotal + price, 0),
+          0,
+        );
         const rows = await this.bookings.create(
           [
             {
               ownerId: this.oid(ownerId, 'user'),
               hotelId: hotel._id,
-              rooms: roomQuotes.map(({ room, nightlyPrices }) => ({
+              rooms: roomQuotes.map(({ room, allocation, nightlyPrices }) => ({
                 roomId: room._id,
                 roomType: room.roomType,
+                adults: allocation.adults,
+                childrenAges: allocation.childrenAges,
                 pricePerNight: room.pricePerNight,
                 nightlyPrices,
               })),
               checkIn,
               checkOut,
-              guests: dto.guests,
+              guests: totalGuests,
               quotedTotal,
               currency,
               policyAccepted: true,
@@ -192,12 +233,12 @@ export class HotelBookingsService {
       action: 'hotel_booking_held',
       targetType: 'hotel_booking',
       targetId: String(booking._id),
-      details: { hotelId: String(hotel._id), roomCount: rooms.length },
+      details: { hotelId: String(hotel._id), roomCount: ids.length },
     });
     return booking;
   }
-  async findAll(user: { sub: string; role: string }) {
-    await this.expire();
+  async findAll(user: { sub: string; role: string }, pagination: PaginationDto = new PaginationDto()) {
+    await this.sweepBookingLifecycle();
     let filter: any = {};
     if (user.role === UserRole.TOURIST)
       filter.ownerId = this.oid(user.sub, 'user');
@@ -208,7 +249,20 @@ export class HotelBookingsService {
       filter.hotelId = u.assignedHotel;
     } else if (user.role !== UserRole.ADMIN)
       throw new ForbiddenException('Booking access is not permitted');
-    return this.bookings.find(filter).sort({ createdAt: -1 }).exec();
+    const page = pagination.page ?? 1;
+    const limit = pagination.limit ?? 10;
+    const [bookings, total] = await Promise.all([
+      this.bookings.find(filter).populate('hotelId', 'name address city country').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).exec(),
+      this.bookings.countDocuments(filter).exec(),
+    ]);
+    const groups = { upcoming: [], past: [], cancelled: [] } as Record<string, typeof bookings>;
+    const now = new Date();
+    for (const booking of bookings) {
+      if ([HotelBookingStatus.CANCELLED, HotelBookingStatus.EXPIRED, HotelBookingStatus.FAILED].includes(booking.status)) groups.cancelled.push(booking);
+      else if (booking.status === HotelBookingStatus.COMPLETED || booking.checkOut <= now) groups.past.push(booking);
+      else groups.upcoming.push(booking);
+    }
+    return { bookings, groups, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
   async getBookingForPayment(id: string, ownerId: string) {
     const booking = await this.bookings.findOne({
@@ -246,7 +300,7 @@ export class HotelBookingsService {
         holdExpiresAt: { $gt: new Date() },
       },
       { $set: { policyAccepted: true, policyAcceptedAt: new Date() } },
-      { new: true },
+      { returnDocument: 'after' },
     ).exec();
     if (!booking) throw new NotFoundException('Active hotel booking hold not found');
     return this.getPoliciesForUser(id, ownerId);
@@ -256,11 +310,12 @@ export class HotelBookingsService {
     const session = await this.connection.startSession();
     try {
       await session.withTransaction(async () => {
-        await this.bookings.updateOne(
+        const result = await this.bookings.updateOne(
           { _id: bookingId, status: HotelBookingStatus.HELD },
           { $set: { status: HotelBookingStatus.FAILED } },
           { session },
         ).exec();
+        if (!result.modifiedCount) return;
         await this.locks.deleteMany({ bookingId }, { session }).exec();
       });
     } finally {
@@ -388,9 +443,10 @@ export class HotelBookingsService {
               $set: {
                 status: HotelBookingStatus.CONFIRMED,
                 paymentId: this.oid(paymentId, 'payment'),
+                bookingReference: `HT-${randomBytes(5).toString('hex').toUpperCase()}`,
               },
             },
-            { new: true, session: s },
+            { returnDocument: 'after', session: s },
           )
           .exec();
         if (!result)

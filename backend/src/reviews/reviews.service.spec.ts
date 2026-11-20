@@ -44,7 +44,6 @@ class FakeReviewDocument {
 
 class FakeReviewModel {
   static existingReview: FakeReviewDocument | null = null;
-  static reviews: FakeReviewDocument[] = [];
 
   constructor(data: Record<string, unknown>) {
     Object.assign(this, data);
@@ -66,32 +65,7 @@ class FakeReviewModel {
     };
   }
 
-  static find() {
-    let offset = 0;
-    let count = FakeReviewModel.reviews.length;
-    return {
-      sort: () => ({
-        skip: (value: number) => {
-          offset = value;
-          return {
-            limit: (limit: number) => {
-              count = limit;
-              return {
-                exec: async () =>
-                  FakeReviewModel.reviews.slice(offset, offset + count),
-              };
-            },
-          };
-        },
-      }),
-    };
-  }
-
-  static countDocuments() {
-    return {
-      exec: async () => FakeReviewModel.reviews.length,
-    };
-  }
+  static aggregate = vi.fn();
 }
 
 describe('ReviewsService', () => {
@@ -100,7 +74,6 @@ describe('ReviewsService', () => {
 
   beforeEach(() => {
     FakeReviewModel.existingReview = null;
-    FakeReviewModel.reviews = [];
     eligibility = {
       getReviewEligibility: vi.fn(async () => eligibleBooking),
     };
@@ -177,16 +150,18 @@ describe('ReviewsService', () => {
   });
 
   it('lists hotel reviews with pagination metadata', async () => {
-    const first = new FakeReviewDocument();
-    first.comment = 'First';
     const second = new FakeReviewDocument();
     second.comment = 'Second';
-    FakeReviewModel.reviews = [first, second];
+    FakeReviewModel.aggregate.mockReturnValue({ exec: async () => [{
+      data: [second], summary: [{ total: 2, averageRating: 4 }],
+    }] });
     const query: ReviewListDto = { page: 2, limit: 1, sort: 'newest' };
 
     const result = await service.listByHotel(hotelId, query);
 
     expect(result.data).toHaveLength(1);
+    expect(result.averageRating).toBe(4);
+    expect(result.ratingCount).toBe(2);
     expect(result.data[0].comment).toBe('Second');
     expect(result.pagination).toEqual({
       page: 2,

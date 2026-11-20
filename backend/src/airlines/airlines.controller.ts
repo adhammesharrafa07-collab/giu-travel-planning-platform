@@ -8,11 +8,15 @@ import {
   Post,
   Put,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
   ApiOperation,
   ApiResponse,
+  ApiBody,
+  ApiConsumes,
   ApiTags,
 } from '@nestjs/swagger';
 import { AirlinesService } from './airlines.service.js';
@@ -25,6 +29,8 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { UserRole } from '../users/schemas/user.schema.js';
 import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
 import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { UploadedImageFile } from '../uploads/uploads.service.js';
 
 @ApiTags('Airlines')
 @Controller('airlines')
@@ -116,4 +122,19 @@ export class AirlinesController {
 
     return this.airlinesService.updateCancellationPolicy(id, dto, user.sub);
   }
-}
+
+  @Put(':id/logo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @ApiOperation({ summary: 'Upload or replace an airline logo (one logo per airline)' })
+  updateLogo(
+    @Param('id') id: string,
+    @CurrentUser() user: { sub: string; role: string },
+    @UploadedFile() file: UploadedImageFile,
+  ) {
+    return this.airlinesService.updateLogo(id, user.sub, user.role, file);
+  }}

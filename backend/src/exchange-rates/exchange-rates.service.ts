@@ -1,5 +1,8 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import type { Model } from 'mongoose';
+import { ExchangeRateCache } from './exchange-rate-cache.schema.js';
 
 export interface RateSnapshot {
   base: string;
@@ -11,20 +14,66 @@ export interface RateSnapshot {
 
 @Injectable()
 export class ExchangeRateService {
-  private cache?: { expires: number; snapshot: RateSnapshot };
   private pending?: Promise<RateSnapshot>;
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @InjectModel(ExchangeRateCache.name)
+    private readonly cacheModel: Model<ExchangeRateCache>,
+  ) {}
 
   async latest(): Promise<RateSnapshot> {
-    if (this.cache && this.cache.expires > Date.now())
-      return this.cache.snapshot;
     if (this.pending) return this.pending;
-    this.pending = this.retrieve();
+    this.pending = this.loadOrRefresh();
     try {
       return await this.pending;
     } finally {
       this.pending = undefined;
     }
+  }
+
+  private async loadOrRefresh(): Promise<RateSnapshot> {
+    const cached = await this.cacheModel.findOne({ base: 'USD' }).lean().exec();
+    const now = new Date();
+    const startOfDay = new Date(now);
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    if (cached && cached.fetchedAt >= startOfDay) return this.toSnapshot(cached);
+
+    try {
+      const snapshot = await this.retrieve();
+      await this.cacheModel.updateOne(
+        { base: 'USD' },
+        {
+          $set: {
+            base: snapshot.base,
+            rates: snapshot.rates,
+            rateDate: new Date(snapshot.rateDate),
+            fetchedAt: new Date(snapshot.fetchedAt),
+            source: snapshot.source,
+          },
+        },
+        { upsert: true },
+      ).exec();
+      return snapshot;
+    } catch (error) {
+      if (cached) return this.toSnapshot(cached);
+      throw error;
+    }
+  }
+
+  private toSnapshot(cached: {
+    base: string;
+    rates: Record<string, number>;
+    rateDate: Date;
+    fetchedAt: Date;
+    source: string;
+  }): RateSnapshot {
+    return {
+      base: cached.base,
+      rates: cached.rates,
+      rateDate: new Date(cached.rateDate).toISOString(),
+      fetchedAt: new Date(cached.fetchedAt).toISOString(),
+      source: 'FXRatesAPI',
+    };
   }
 
   private async retrieve(): Promise<RateSnapshot> {
@@ -65,7 +114,6 @@ export class ExchangeRateService {
         fetchedAt: new Date().toISOString(),
         source: 'FXRatesAPI',
       };
-      this.cache = { expires: Date.now() + 5 * 60_000, snapshot };
       return snapshot;
     } catch {
       // Never expose URLs/keys or silently substitute fabricated/stale rates.

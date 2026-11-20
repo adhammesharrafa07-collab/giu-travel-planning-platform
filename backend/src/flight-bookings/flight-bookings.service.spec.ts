@@ -18,6 +18,8 @@ describe('FlightBookingsService', () => {
   beforeEach(async () => {
     bookingModel = {
       findOneAndUpdate: vi.fn(), findById: vi.fn(), findOne: vi.fn(), find: vi.fn(),
+      updateOne: vi.fn(),
+      countDocuments: vi.fn(),
     };
     flightsService = {
       confirmHeldSeats: vi.fn().mockResolvedValue(undefined),
@@ -40,6 +42,67 @@ describe('FlightBookingsService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('completes a confirmed multi-leg booking only after every flight arrives', async () => {
+    const booking = {
+      _id: '507f1f77bcf86cd799439011',
+      legs: [
+        { flightId: '507f1f77bcf86cd799439012' },
+        { flightId: '507f1f77bcf86cd799439014' },
+      ],
+    };
+    bookingModel.find.mockReturnValueOnce(query([])).mockReturnValueOnce({
+      select: vi.fn().mockReturnValue({ lean: vi.fn().mockReturnValue(query([booking])) }),
+    });
+    bookingModel.updateOne.mockReturnValue(query({ modifiedCount: 1 }));
+    flightsService.findById
+      .mockResolvedValueOnce({ arrivalTime: new Date(Date.now() - 60_000) })
+      .mockResolvedValueOnce({ arrivalTime: new Date(Date.now() - 30_000) });
+
+    await service.sweepBookingLifecycle();
+
+    expect(bookingModel.updateOne).toHaveBeenCalledWith(
+      { _id: booking._id, status: 'confirmed' },
+      { $set: expect.objectContaining({ status: 'completed', completedAt: expect.any(Date) }) },
+    );
+  });
+
+  it('keeps a confirmed multi-leg booking active until the last flight arrives', async () => {
+    bookingModel.find.mockReturnValueOnce(query([])).mockReturnValueOnce({
+      select: vi.fn().mockReturnValue({ lean: vi.fn().mockReturnValue(query([{
+        _id: '507f1f77bcf86cd799439011',
+        legs: [{ flightId: '507f1f77bcf86cd799439012' }, { flightId: '507f1f77bcf86cd799439014' }],
+      }])) }),
+    });
+    flightsService.findById
+      .mockResolvedValueOnce({ arrivalTime: new Date(Date.now() - 60_000) })
+      .mockResolvedValueOnce({ arrivalTime: new Date(Date.now() + 60_000) });
+
+    await service.sweepBookingLifecycle();
+
+    expect(bookingModel.updateOne).not.toHaveBeenCalled();
+  });
+
+  it('paginates flight history and groups held, completed and cancelled bookings', async () => {
+    const bookings = [
+      { status: 'held', legs: [] },
+      { status: 'completed', legs: [] },
+      { status: 'cancelled', legs: [] },
+    ];
+    bookingModel.find.mockReturnValueOnce(query([])).mockReturnValueOnce({
+      populate: vi.fn().mockReturnValue({ sort: vi.fn().mockReturnValue({
+        skip: vi.fn().mockReturnValue({ limit: vi.fn().mockReturnValue(query(bookings)) }),
+      }) }),
+    });
+    bookingModel.countDocuments.mockReturnValue(query(23));
+
+    const result = await service.findAllByUser('507f1f77bcf86cd799439011', { page: 2, limit: 10 } as never);
+
+    expect(result.pagination).toEqual({ page: 2, limit: 10, total: 23, totalPages: 3 });
+    expect(result.groups.pending).toEqual([bookings[0]]);
+    expect(result.groups.past).toEqual([bookings[1]]);
+    expect(result.groups.cancelled).toEqual([bookings[2]]);
   });
 
   it('confirms held inventory and issues the booking reference and e-ticket after payment', async () => {

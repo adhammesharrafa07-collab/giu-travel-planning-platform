@@ -7,11 +7,13 @@ export type FlightDocument = HydratedDocument<Flight>;
 export enum FlightStatus {
   SCHEDULED = 'scheduled',
   CANCELLED = 'cancelled',
+  DEPARTED = 'departed',
 }
 
 export enum CabinClass {
   ECONOMY = 'economy',
   BUSINESS = 'business',
+  PREMIUM_ECONOMY = 'premium_economy',
   FIRST = 'first',
 }
 
@@ -36,6 +38,12 @@ export class FlightCabin {
   @Prop({ required: true, min: 0 })
   price: number;
 
+  @Prop({ required: true, min: 0, default: 0 })
+  freeBaggageCount: number;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  maxWeightKgPerBag: number;
+
   @Prop({ required: true, default: 'USD', uppercase: true })
   currency: string;
 }
@@ -45,6 +53,13 @@ export const FlightCabinSchema =
 
 @Schema({ timestamps: true })
 export class Flight {
+  // Optional for legacy Atlas records; CreateFlightDto requires it for new flights.
+  @Prop({ required: false, trim: true, uppercase: true })
+  flightNumber: string;
+
+  // Derived for new flights; older records are backfilled when safely derivable.
+  @Prop({ required: false, trim: true })
+  departureLocalDate: string;
   @Prop({
     type: Types.ObjectId,
     ref: 'Airline',
@@ -88,3 +103,13 @@ export class Flight {
 }
 
 export const FlightSchema = SchemaFactory.createForClass(Flight);
+FlightSchema.index(
+  { airlineId: 1, flightNumber: 1, departureLocalDate: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      flightNumber: { $type: 'string' },
+      departureLocalDate: { $type: 'string' },
+    },
+  },
+);

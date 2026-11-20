@@ -33,6 +33,17 @@ export class User {
   })
   email: string;
 
+  @Prop({ type: Boolean, default: true })
+  emailVerified: boolean;
+  @Prop({ type: String, default: null, select: false })
+  emailVerificationTokenHash: string | null;
+  @Prop({ type: Date, default: null })
+  emailVerificationExpiresAt: Date | null;
+  @Prop({ type: String, default: null, select: false })
+  passwordResetTokenHash: string | null;
+  @Prop({ type: Date, default: null })
+  passwordResetExpiresAt: Date | null;
+
   @Prop({ type: String, trim: true, default: null })
   phone: string | null;
 
@@ -81,6 +92,9 @@ export class User {
 
   @Prop({ type: Boolean, default: false })
   mustChangePassword: boolean;
+
+  @Prop({ type: [Types.ObjectId], ref: 'Hotel', default: [] })
+  favoriteHotels: Types.ObjectId[];
 
   @Prop({ type: Date, default: null })
   deactivatedAt: Date | null;

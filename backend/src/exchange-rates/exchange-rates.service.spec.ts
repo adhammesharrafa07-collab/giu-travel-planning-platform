@@ -4,10 +4,26 @@ import { ExchangeRateService } from './exchange-rates.service.js';
 
 describe('ExchangeRateService', () => {
   afterEach(() => vi.unstubAllGlobals());
-  const make = () =>
-    new ExchangeRateService(
-      new ConfigService({ FXRATES_API_KEY: 'test-key-never-returned' }),
-    );
+  const make = (initialCache?: Record<string, unknown>) => {
+    let document = initialCache;
+    const cacheModel = {
+      findOne: vi.fn(() => ({ lean: () => ({ exec: async () => document }) })),
+      updateOne: vi.fn((_filter, update) => ({
+        exec: async () => {
+          document = update.$set;
+          return { acknowledged: true };
+        },
+      })),
+    };
+    return {
+      service: new ExchangeRateService(
+        new ConfigService({ FXRATES_API_KEY: 'test-key-never-returned' }),
+        cacheModel as never,
+      ),
+      cacheModel,
+      getDocument: () => document,
+    };
+  };
   it('uses one cached USD snapshot and coalesces concurrent requests', async () => {
     const request = vi
       .fn()
@@ -21,12 +37,13 @@ describe('ExchangeRateService', () => {
         }),
       });
     vi.stubGlobal('fetch', request);
-    const service = make();
+    const { service, cacheModel } = make();
     const [a, b] = await Promise.all([service.latest(), service.latest()]);
     expect(a).toBe(b);
     expect(a.rates.USD).toBe(1);
-    expect(await service.latest()).toBe(a);
+    expect(await service.latest()).toEqual(a);
     expect(request).toHaveBeenCalledTimes(1);
+    expect(cacheModel.updateOne).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(a)).not.toContain('test-key');
   });
   it.each([
@@ -38,7 +55,7 @@ describe('ExchangeRateService', () => {
     'rejects failed/malformed responses without leaking keys',
     async (response) => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-      await expect(make().latest()).rejects.toThrow(
+      await expect(make().service.latest()).rejects.toThrow(
         'Exchange rates are temporarily unavailable',
       );
     },
@@ -48,7 +65,7 @@ describe('ExchangeRateService', () => {
       .fn()
       .mockRejectedValue(new DOMException('secret-url', 'TimeoutError'));
     vi.stubGlobal('fetch', request);
-    const service = make();
+    const { service } = make();
     await expect(service.latest()).rejects.toThrow(
       'Exchange rates are temporarily unavailable',
     );
@@ -57,7 +74,7 @@ describe('ExchangeRateService', () => {
     );
     expect(request).toHaveBeenCalledTimes(4);
   });
-  it('does not serve an expired cache when the provider fails', async () => {
+  it('serves the persisted stale snapshot when the provider is unavailable', async () => {
     const request = vi
       .fn()
       .mockResolvedValue({
@@ -69,17 +86,17 @@ describe('ExchangeRateService', () => {
         }),
       });
     vi.stubGlobal('fetch', request);
-    const service = make();
-    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
-    try {
-      await service.latest();
-      now.mockReturnValue(300_001);
-      request.mockRejectedValue(new Error('offline'));
-      await expect(service.latest()).rejects.toThrow(
-        'Exchange rates are temporarily unavailable',
-      );
-    } finally {
-      now.mockRestore();
-    }
+    const stale = {
+      base: 'USD',
+      rates: { USD: 1, EGP: 50 },
+      rateDate: new Date('2026-11-13T00:00:00.000Z'),
+      fetchedAt: new Date('2026-11-13T00:00:00.000Z'),
+      source: 'FXRatesAPI',
+    };
+    const { service } = make(stale);
+    request.mockRejectedValue(new Error('offline'));
+    const result = await service.latest();
+    expect(result.rates.EGP).toBe(50);
+    expect(result.rateDate).toBe('2026-11-13T00:00:00.000Z');
   });
 });

@@ -6,7 +6,6 @@ import {
   IsNumber,
   IsInt,
   IsOptional,
-  IsString,
   Matches,
   Max,
   Min,

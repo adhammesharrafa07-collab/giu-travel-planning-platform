@@ -19,7 +19,10 @@ import {
   ModeratorAssignmentDocument,
 } from './schemas/moderator-assignment.schema.js';
 import { AdminBookingsQueryDto } from './dto/admin-bookings-query.dto.js';
+import { AdminAccountsQueryDto } from './dto/admin-accounts-query.dto.js';
 import { PostsService } from '../posts/posts.service.js';
+import { Airline } from '../airlines/schemas/airline.schema.js';
+import { Hotel } from '../hotels/schemas/hotel.schema.js';
 
 @Injectable()
 export class AdminService {
@@ -32,10 +35,12 @@ export class AdminService {
     private readonly moderatorAssignmentModel: Model<ModeratorAssignmentDocument>,
     @InjectConnection()
     private readonly connection: Connection,
+    @InjectModel(Airline.name) private readonly airlineModel: Model<Airline>,
+    @InjectModel(Hotel.name) private readonly hotelModel: Model<Hotel>,
   ) {}
 
-  async getAccounts() {
-    return this.usersService.findAll();
+  async getAccounts(query: AdminAccountsQueryDto) {
+    return this.usersService.findAll(query);
   }
 
   async createModerator(
@@ -84,21 +89,24 @@ export class AdminService {
       );
     }
 
-    if (data.role === UserRole.HOTEL_MODERATOR && !data.assignedHotel?.trim()) {
-      throw new BadRequestException(
-        'A hotel moderator must be assigned a hotel',
-      );
-    }
-
     const assignedId =
       data.role === UserRole.AIRLINE_MODERATOR
         ? data.assignedAirline?.trim()
         : data.assignedHotel?.trim();
 
     if (!assignedId || !Types.ObjectId.isValid(assignedId)) {
-      throw new BadRequestException('A valid airline or hotel ID is required');
+      throw new BadRequestException('A moderator must be assigned exactly one valid airline or hotel');
     }
-
+    if (
+      (data.role === UserRole.AIRLINE_MODERATOR && data.assignedHotel) ||
+      (data.role === UserRole.HOTEL_MODERATOR && data.assignedAirline)
+    ) {
+      throw new BadRequestException('A moderator can only be assigned to one provider');
+    }
+    const providerExists = data.role === UserRole.AIRLINE_MODERATOR
+      ? await this.airlineModel.exists({ _id: new Types.ObjectId(assignedId) })
+      : await this.hotelModel.exists({ _id: new Types.ObjectId(assignedId) });
+    if (!providerExists) throw new NotFoundException('Assigned provider not found');
     const hashedPassword = await bcrypt.hash(data.password, 12);
 
     const user = await this.usersService.create({
@@ -106,9 +114,13 @@ export class AdminService {
       email,
       password: hashedPassword,
       role: data.role,
-      ...(data.role === UserRole.AIRLINE_MODERATOR
+      mustChangePassword: true,
+      ...(assignedId && data.role === UserRole.AIRLINE_MODERATOR
         ? { assignedAirline: new Types.ObjectId(assignedId) }
-        : { assignedHotel: new Types.ObjectId(assignedId) }),
+        : {}),
+      ...(assignedId && data.role === UserRole.HOTEL_MODERATOR
+        ? { assignedHotel: new Types.ObjectId(assignedId) }
+        : {}),
     });
 
     try {
@@ -117,7 +129,10 @@ export class AdminService {
         role: data.role,
         ...(data.role === UserRole.AIRLINE_MODERATOR
           ? { airlineId: new Types.ObjectId(assignedId), hotelId: null }
-          : { airlineId: null, hotelId: new Types.ObjectId(assignedId) }),
+          : {
+              airlineId: null,
+              hotelId: assignedId ? new Types.ObjectId(assignedId) : null,
+            }),
       });
     } catch (error) {
       await this.usersService.deleteById(user._id.toString());
@@ -223,7 +238,7 @@ export class AdminService {
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    await this.usersService.updatePassword(userId, hashedPassword);
+    await this.usersService.updatePassword(userId, hashedPassword, true);
 
     await this.auditLogsService.log({
       actorId: adminId,
@@ -247,6 +262,33 @@ export class AdminService {
     };
   }
 
+  async getAnalytics() {
+    const db = this.connection;
+    const [users, airlines, hotels, flights, reviews, posts, flightBookings, hotelBookings, paymentTotals] = await Promise.all([
+      db.collection('users').countDocuments({}),
+      db.collection('airlines').countDocuments({}),
+      db.collection('hotels').countDocuments({}),
+      db.collection('flights').countDocuments({}),
+      db.collection('reviews').countDocuments({}),
+      db.collection('posts').countDocuments({}),
+      db.collection('flightbookings').countDocuments({}),
+      db.collection('hotelbookings').countDocuments({}),
+      db.collection('payments').aggregate([
+        { $match: { status: 'succeeded', currency: 'USD' } },
+        { $group: { _id: null, totalRevenueUsd: { $sum: '$amount' }, successfulPayments: { $sum: 1 } } },
+      ]).toArray(),
+    ]);
+    const revenue = paymentTotals[0] ?? { totalRevenueUsd: 0, successfulPayments: 0 };
+    return {
+      accounts: users,
+      providers: { airlines, hotels },
+      flights,
+      community: { posts, reviews },
+      bookings: { flights: flightBookings, hotels: hotelBookings, total: flightBookings + hotelBookings },
+      payments: { successful: revenue.successfulPayments, revenueUsd: revenue.totalRevenueUsd },
+      generatedAt: new Date().toISOString(),
+    };
+  }
   async getBookings(query: AdminBookingsQueryDto) {
     if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
       throw new BadRequestException('The from date must be before the to date');

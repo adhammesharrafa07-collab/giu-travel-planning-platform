@@ -58,4 +58,20 @@ describe('MongoBookingEligibilityService', () => {
       service.getReviewEligibility(bookingId.toString()),
     ).resolves.toBeNull();
   });
+
+  it('keeps completed hotel bookings eligible for a review', async () => {
+    findOne.mockResolvedValue({
+      _id: bookingId,
+      ownerId,
+      hotelId,
+      checkOut: new Date(Date.now() - 86_400_000),
+      status: 'completed',
+    });
+
+    await expect(service.getReviewEligibility(bookingId.toString())).resolves.toMatchObject({
+      stayCompleted: true,
+      reviewEligible: true,
+      cancelled: false,
+    });
+  });
 });

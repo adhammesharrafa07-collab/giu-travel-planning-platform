@@ -165,6 +165,7 @@ export class ItinerariesService {
         description: activity.description,
         time: activity.time,
         attractionId: activity.attractionId,
+        bookingUrl: activity.bookingUrl ?? null,
         images: activity.images.map((image) => ({
           _id: String(image._id),
           imageUrl: image.imageUrl,
@@ -195,9 +196,16 @@ export class ItinerariesService {
     };
   }
   async create(ownerId: string, dto: CreateItineraryDto) {
-    await this.reference.country(dto.countryCode);
+    const countryCodes = dto.countryCodes ?? (dto.countryCode ? [dto.countryCode] : []);
+    if (!countryCodes.length)
+      throw new BadRequestException('Select at least one country from the seeded reference list');
+    await Promise.all(countryCodes.map((code) => this.reference.country(code)));
     const doc = await this.model.create(
-      Object.assign({}, dto, { ownerId: this.id(ownerId) }),
+      Object.assign({}, dto, {
+        countryCode: countryCodes[0],
+        countryCodes,
+        ownerId: this.id(ownerId),
+      }),
     );
     return this.view(doc);
   }
@@ -210,7 +218,11 @@ export class ItinerariesService {
         $regex: query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
         $options: 'i',
       };
-    if (query.countryCode) filter.countryCode = query.countryCode;
+    if (query.countryCode)
+      filter.$or = [
+        { countryCode: query.countryCode },
+        { countryCodes: query.countryCode },
+      ];
     if (query.cityId) filter['days.cityId'] = query.cityId;
     const [docs, total] = await Promise.all([
       this.model
@@ -243,8 +255,13 @@ export class ItinerariesService {
   }
   async update(id: string, ownerId: string, dto: UpdateItineraryDto) {
     const doc = await this.owned(id, ownerId);
-    if (dto.countryCode !== undefined) {
-      await this.reference.country(dto.countryCode);
+    if (dto.countryCode !== undefined || dto.countryCodes !== undefined) {
+      const countryCodes = dto.countryCodes ?? (dto.countryCode ? [dto.countryCode] : []);
+      if (!countryCodes.length)
+        throw new BadRequestException('Select at least one country from the seeded reference list');
+      await Promise.all(countryCodes.map((code) => this.reference.country(code)));
+      dto.countryCodes = countryCodes;
+      dto.countryCode = countryCodes[0];
     }
     Object.assign(doc, dto);
     return this.save(doc);
@@ -346,6 +363,7 @@ export class ItinerariesService {
       description: dto.description ?? '',
       attractionId: dto.attractionId ?? null,
       time: dto.time ?? null,
+      bookingUrl: dto.bookingUrl ?? null,
       images: [],
     });
     return this.save(doc);
@@ -380,6 +398,7 @@ export class ItinerariesService {
   async addImage(id: string, ownerId: string, file: UploadedImageFile) {
     const doc = await this.child(id, ownerId, 'days.activities._id');
     const { activity } = this.activity(doc, id);
+    if (activity.images.length >= 5) throw new BadRequestException('An activity can have at most 5 images');
     const uploaded = await this.uploads.saveImage(file);
     activity.images.push({ _id: new Types.ObjectId(), ...uploaded });
     try {
@@ -588,6 +607,28 @@ export class ItinerariesService {
       total: round(dailyTotal.plus(transportTotal)),
     };
   }
+  async getPdf(id: string, ownerId: string): Promise<Buffer> {
+    const itinerary = this.view(await this.owned(id, ownerId)) as Record<string, unknown>;
+    const lines = [
+      String(itinerary['title']),
+      `Country: ${String(itinerary['countryCode'])} | Start: ${String(itinerary['startDate'])}`,
+      '',
+      ...((itinerary['days'] as Array<Record<string, unknown>>).flatMap((day) => [
+        `Day ${String(day.order)} — ${String(day.date)} — ${String(day.cityId)}`,
+        ...((day.activities as Array<Record<string, unknown>>).map((activity) => {
+          const time = typeof activity.time === 'string' ? activity.time : '';
+          const title = typeof activity.title === 'string' ? activity.title : '';
+          const bookingUrl =
+            typeof activity.bookingUrl === 'string' ? activity.bookingUrl : null;
+          return `  ${time} ${title}${bookingUrl ? ` | ${bookingUrl}` : ''}`;
+        })),
+        ...((day.budgets as Array<Record<string, unknown>>).map((budget) =>
+          `  Budget: ${String(budget.description)} ${String(budget.amount)} ${String(budget.currency)}`)),
+        '',
+      ])),
+    ];
+    return createItineraryPdf(lines);
+  }
   async clone(id: string, ownerId: string) {
     const source = await this.model
       .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC })
@@ -652,6 +693,7 @@ export class ItinerariesService {
             description: activity.description,
             attractionId: activity.attractionId,
             time: activity.time,
+            bookingUrl: activity.bookingUrl ?? null,
             images,
           });
         }
@@ -675,6 +717,7 @@ export class ItinerariesService {
         ownerId: this.id(ownerId),
         title: source.title,
         countryCode: source.countryCode,
+        countryCodes: source.countryCodes?.length ? source.countryCodes : [source.countryCode],
         startDate: source.startDate,
         visibility: Visibility.PRIVATE,
         clonedFrom: source._id,
@@ -754,4 +797,37 @@ export class ItinerariesService {
       ...(await this.flights.search(parameters)),
     };
   }
+}
+
+function createItineraryPdf(lines: string[]): Buffer {
+  const printableLines = lines.flatMap((line) => {
+    const printable = line.replace(/[^\x20-\x7E]/g, '?');
+    const wrapped: string[] = [];
+    for (let start = 0; start < printable.length; start += 88) wrapped.push(printable.slice(start, start + 88));
+    return wrapped.length ? wrapped : [''];
+  });
+  const pageLines: string[][] = [];
+  for (let i = 0; i < printableLines.length; i += 52) pageLines.push(printableLines.slice(i, i + 52));
+  if (!pageLines.length) pageLines.push(['']);
+  const pageCount = pageLines.length;
+  const fontId = 3 + pageCount * 2;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pageLines.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${pageCount} >>`,
+  ];
+  for (let i = 0; i < pageCount; i++) {
+    const pageId = 3 + i * 2;
+    const streamId = pageId + 1;
+    const text = pageLines[i].map((line, index) => `${index ? 'T* ' : ''}(${line.replace(/[\\()]/g, '\\$&')}) Tj`).join(' ');
+    const stream = `BT /F1 10 Tf 48 744 Td 13 TL ${text} ET`;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${streamId} 0 R >>`);
+    objects.push(`<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream`);
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let pdf = '%PDF-1.4\n'; const offsets = [0];
+  for (let i = 0; i < objects.length; i++) { offsets.push(Buffer.byteLength(pdf, 'ascii')); pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`; }
+  const xref = Buffer.byteLength(pdf, 'ascii'); pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(pdf, 'ascii');
 }

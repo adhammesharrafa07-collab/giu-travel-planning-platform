@@ -2,14 +2,14 @@
 import 'reflect-metadata';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { getConnectionToken } from '@nestjs/mongoose';
 
-export async function createMember8Fixture({ logger = false, overrides } = {}) {
+export async function createMember8Fixture({ logger = false, overrides, recordResponse } = {}) {
   const temporaryDir = fileURLToPath(
     new URL('../node_modules/.cache/member8-tmp/', import.meta.url),
   );
@@ -17,10 +17,10 @@ export async function createMember8Fixture({ logger = false, overrides } = {}) {
   process.env.TEMP = temporaryDir;
   process.env.TMP = temporaryDir;
   process.env.MONGOMS_DOWNLOAD_DIR = temporaryDir;
-  const mongo = await MongoMemoryServer.create({
-    instance: { dbName: 'member8_local_verification' },
+  const mongo = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
-  process.env.MONGODB_URI = mongo.getUri();
+  process.env.MONGODB_URI = mongo.getUri('member8_local_verification');
   process.env.JWT_SECRET =
     'local-isolated-member8-test-secret-do-not-use-in-production';
   process.env.NODE_ENV = 'test';
@@ -35,8 +35,14 @@ export async function createMember8Fixture({ logger = false, overrides } = {}) {
       for (const [token, value] of overrides)
         builder = builder.overrideProvider(token).useValue(value);
       const module = await builder.compile();
-      app = module.createNestApplication({ logger });
-    } else app = await NestFactory.create(AppModule, { logger });
+      app = module.createNestApplication({ logger, rawBody: true });
+    } else app = await NestFactory.create(AppModule, { logger, rawBody: true });
+    if (recordResponse) app.use((req, res, next) => {
+      res.once('finish', () => {
+        if (typeof req.route?.path === 'string') recordResponse(req.method, req.route.path, res.statusCode);
+      });
+      next();
+    });
     app.setGlobalPrefix('api');
     app.useGlobalPipes(
       new ValidationPipe({

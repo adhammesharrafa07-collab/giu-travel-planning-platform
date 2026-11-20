@@ -61,9 +61,13 @@ export class Post {
     default: [],
   })
   images: {
+    _id?: Types.ObjectId;
     imageUrl: string;
     publicId: string | null;
   }[];
+
+  @Prop({ type: Types.ObjectId, ref: 'Itinerary', default: null, index: true })
+  itineraryId: Types.ObjectId | null;
 
   @Prop({
     type: Boolean,

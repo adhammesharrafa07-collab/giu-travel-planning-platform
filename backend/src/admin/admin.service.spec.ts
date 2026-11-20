@@ -1,6 +1,52 @@
 import { BadRequestException } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { UserRole } from '../users/schemas/user.schema.js';
 import { AdminService } from './admin.service.js';
 
+describe('AdminService moderator provider assignment', () => {
+  it('requires an existing hotel assignment and forces temporary password change', async () => {
+    const adminId = new Types.ObjectId().toString();
+    const hotelId = new Types.ObjectId().toString();
+    const moderatorId = new Types.ObjectId();
+    const users = {
+      create: vi.fn().mockResolvedValue({
+        _id: moderatorId,
+        toObject: () => ({ _id: moderatorId, role: UserRole.HOTEL_MODERATOR }),
+      }),
+      deleteById: vi.fn(),
+    };
+    const assignments = { create: vi.fn().mockResolvedValue({}) };
+    const auditLogs = { log: vi.fn().mockResolvedValue(undefined) };
+    const service = new AdminService(
+      users as never,
+      auditLogs as never,
+      {} as never,
+      {} as never,
+      assignments as never,
+      {} as never,
+      { exists: vi.fn().mockResolvedValue({ _id: hotelId }) } as never,
+      { exists: vi.fn().mockResolvedValue({ _id: hotelId }) } as never,
+    );
+
+    await service.createModerator(adminId, {
+      name: 'Test Hotel Moderator',
+      email: 'hotel.moderator@test.invalid',
+      password: 'ValidTestPassword123!',
+      role: UserRole.HOTEL_MODERATOR,
+      assignedHotel: hotelId,
+    });
+
+    expect(users.create).toHaveBeenCalledWith(expect.objectContaining({
+      role: UserRole.HOTEL_MODERATOR,
+      assignedHotel: expect.any(Types.ObjectId),
+      mustChangePassword: true,
+    }));
+    expect(assignments.create).toHaveBeenCalledWith(expect.objectContaining({
+      role: UserRole.HOTEL_MODERATOR,
+      hotelId: expect.any(Types.ObjectId),
+    }));
+  });
+});
 describe('AdminService provider status', () => {
   const adminId = '507f1f77bcf86cd799439011';
   const providerId = '507f1f77bcf86cd799439012';
@@ -60,6 +106,9 @@ describe('AdminService provider status', () => {
       {} as never,
       {} as never,
       { collection: vi.fn((name: string) => collections.get(name)) } as never,
+      { exists: vi.fn() } as never,
+      { exists: vi.fn() } as never,
+
     );
   });
 

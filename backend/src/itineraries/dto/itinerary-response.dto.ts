@@ -53,6 +53,7 @@ export class ItineraryResponseDto {
   @ApiProperty() ownerId: string;
   @ApiProperty() title: string;
   @ApiProperty() countryCode: string;
+  @ApiProperty({ type: [String], example: ['EG', 'AE'] }) countryCodes: string[];
   @ApiProperty({ format: 'date' }) startDate: string;
   @ApiProperty({ enum: Visibility }) visibility: Visibility;
   @ApiProperty({ type: String, nullable: true }) clonedFrom: string | null;

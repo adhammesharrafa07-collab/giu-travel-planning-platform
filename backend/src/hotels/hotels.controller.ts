@@ -9,11 +9,16 @@ import {
   Put,
   Query,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
   ApiOperation,
   ApiResponse,
+  ApiBody,
+  ApiConsumes,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 
@@ -23,7 +28,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { UserRole } from '../users/schemas/user.schema.js';
-import { AvailabilityDto } from './dto/availability.dto.js';
+import { AvailabilityDto, HotelCalendarQueryDto } from './dto/availability.dto.js';
 import { CreateHotelDto } from './dto/create-hotel.dto.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
 import { SearchHotelsDto } from './dto/search-hotels.dto.js';
@@ -31,6 +36,9 @@ import { UpdateHotelPoliciesDto } from './dto/update-hotel-policies.dto.js';
 import { UpdateHotelDto } from './dto/update-hotel.dto.js';
 import { UpdateRoomDto } from './dto/update-room.dto.js';
 import { HotelsService } from './hotels.service.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { UploadedImageFile } from '../uploads/uploads.service.js';
 
 @ApiTags('Hotels')
 @Controller('hotels')
@@ -39,15 +47,12 @@ export class HotelsController {
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.HOTEL_MODERATOR)
+  @Roles(UserRole.ADMIN)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'Create a hotel for the signed-in moderator' })
+  @ApiOperation({ summary: 'Create a hotel profile as an administrator' })
   @ApiResponse({ status: 201, description: 'Hotel created' })
-  createHotel(
-    @Body() dto: CreateHotelDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.hotelsService.createHotel(dto, user.sub);
+  createHotel(@Body() dto: CreateHotelDto) {
+    return this.hotelsService.createHotel(dto);
   }
 
   // Keep the static route ahead of :id.
@@ -69,11 +74,14 @@ export class HotelsController {
   @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'List reservations for the assigned hotel' })
   @ApiResponse({ status: 200, description: 'Read-only hotel reservations' })
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
   getHotelReservations(
     @Param('id') hotelId: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query() pagination: PaginationDto,
   ) {
-    return this.hotelsService.getHotelReservations(hotelId, user.sub);
+    return this.hotelsService.getHotelReservations(hotelId, user.sub, pagination);
   }
 
   @Get(':id/rooms/available')
@@ -93,7 +101,7 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'Set room availability for a calendar date' })
+  @ApiOperation({ summary: 'Set room availability for a calendar date or inclusive date range' })
   @ApiResponse({ status: 200, description: 'Availability saved' })
   setRoomAvailability(
     @Param('id') hotelId: string,
@@ -113,7 +121,7 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'Update room availability for a calendar date' })
+  @ApiOperation({ summary: 'Update room availability for a calendar date or inclusive date range' })
   @ApiResponse({ status: 200, description: 'Availability updated' })
   updateRoomAvailability(
     @Param('id') hotelId: string,
@@ -129,11 +137,23 @@ export class HotelsController {
     );
   }
 
+  @Get(':id/rooms/calendar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOTEL_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'View room status and reservation references by night for the assigned hotel' })
+  getRoomCalendar(@Param('id') hotelId: string, @Query() query: HotelCalendarQueryDto,
+    @CurrentUser() user: AuthenticatedUser) {
+    return this.hotelsService.getRoomCalendar(hotelId, query, user.sub);
+  }
+
   @Get(':id/availability')
   @ApiOperation({ summary: 'Get availability records for a hotel' })
   @ApiResponse({ status: 200, description: 'Hotel room availability records' })
-  getHotelAvailability(@Param('id') hotelId: string) {
-    return this.hotelsService.getHotelAvailability(hotelId);
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  getHotelAvailability(@Param('id') hotelId: string, @Query() pagination: PaginationDto) {
+    return this.hotelsService.getHotelAvailability(hotelId, pagination);
   }
 
   @Post(':id/rooms')
@@ -170,7 +190,7 @@ export class HotelsController {
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
   @ApiOperation({
-    summary: 'Deactivate a room after checking future reservations',
+    summary: 'Delete a never-reserved room after checking future reservations',
   })
   @ApiResponse({ status: 200, description: 'Room deactivated' })
   @ApiResponse({ status: 409, description: 'A room with an active booking cannot be deactivated' })
@@ -216,4 +236,32 @@ export class HotelsController {
   getHotelById(@Param('id') hotelId: string) {
     return this.hotelsService.getHotelById(hotelId);
   }
-}
+
+  @Post(':id/images')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOTEL_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @ApiOperation({ summary: 'Upload a photo to the assigned hotel (maximum 5 photos)' })
+  addHotelImage(
+    @Param('id') hotelId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file: UploadedImageFile,
+  ) {
+    return this.hotelsService.addHotelImage(hotelId, user.sub, file);
+  }
+
+  @Delete(':id/images/:imageId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOTEL_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Remove a photo from the assigned hotel' })
+  removeHotelImage(
+    @Param('id') hotelId: string,
+    @Param('imageId') imageId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.hotelsService.removeHotelImage(hotelId, imageId, user.sub);
+  }}

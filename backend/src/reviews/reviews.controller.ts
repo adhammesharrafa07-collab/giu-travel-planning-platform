@@ -24,6 +24,7 @@ import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { CreateReviewDto } from './dto/create-review.dto.js';
 import { ReviewListDto } from './dto/review-list.dto.js';
 import { UpdateReviewDto } from './dto/update-review.dto.js';
+import { ReviewReplyDto } from './dto/review-reply.dto.js';
 import { ReviewsService } from './reviews.service.js';
 
 @ApiTags('Hotel Reviews')
@@ -66,6 +67,17 @@ export class ReviewsController {
     return this.reviewsService.update(reviewId, user, dto);
   }
 
+  @Patch('reviews/:reviewId/reply')
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Reply to a hotel review as its assigned moderator' })
+  reply(
+    @Param('reviewId') reviewId: string,
+    @Body() dto: ReviewReplyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.reviewsService.reply(reviewId, user, dto);
+  }
   @Delete('reviews/:reviewId')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)

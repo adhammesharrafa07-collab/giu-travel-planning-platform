@@ -3,6 +3,14 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type ReviewDocument = HydratedDocument<Review>;
 
+@Schema({ _id: false })
+export class ReviewReply {
+  @Prop({ required: true, trim: true, maxlength: 2000 }) text: string;
+  @Prop({ type: Types.ObjectId, required: true, ref: 'User' }) moderatorId: Types.ObjectId;
+  @Prop({ type: Date, required: true }) repliedAt: Date;
+}
+export const ReviewReplySchema = SchemaFactory.createForClass(ReviewReply);
+
 @Schema({ timestamps: true })
 export class Review {
   @Prop({
@@ -44,6 +52,9 @@ export class Review {
     maxlength: 2000,
   })
   comment: string;
+
+  @Prop({ type: ReviewReplySchema, default: null })
+  moderatorReply: ReviewReply | null;
 }
 
 export const ReviewSchema = SchemaFactory.createForClass(Review);

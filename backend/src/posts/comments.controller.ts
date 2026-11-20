@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 
 import { PostsService } from './posts.service.js';
 import { CreateCommentDto } from './dto/create-comment.dto.js';
@@ -35,7 +35,7 @@ export class CommentsController {
 
   @Post('posts/:id/comments')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   createComment(
     @Param('id') postId: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -50,7 +50,7 @@ export class CommentsController {
 
   @Patch('comments/:id')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   updateComment(
     @Param('id') commentId: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -65,7 +65,7 @@ export class CommentsController {
 
   @Delete('comments/:id')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   removeComment(
     @Param('id') commentId: string,
     @CurrentUser() user: AuthenticatedUser,

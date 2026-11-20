@@ -7,6 +7,9 @@ import {
   UseGuards,
   NotFoundException,
   BadRequestException,
+  Param,
+  Post,
+  Query,
 } from '@nestjs/common';
 import { UsersService } from './users.service.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -14,12 +17,36 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { DeactivateAccountDto } from './dto/deactivate-account.dto.js';
+import { ApiCookieAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
+  @Get('me/favorites/hotels')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'List my favorite hotels' })
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  listFavoriteHotels(@CurrentUser() user: AuthenticatedUser, @Query() pagination: PaginationDto) {
+    return this.usersService.listFavoriteHotels(user.sub, pagination);
+  }
+
+  @Post('me/favorites/hotels/:hotelId')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Add a hotel to my favorites' })
+  addFavoriteHotel(@CurrentUser() user: AuthenticatedUser, @Param('hotelId') hotelId: string) {
+    return this.usersService.addFavoriteHotel(user.sub, hotelId);
+  }
+
+  @Delete('me/favorites/hotels/:hotelId')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Remove a hotel from my favorites' })
+  removeFavoriteHotel(@CurrentUser() user: AuthenticatedUser, @Param('hotelId') hotelId: string) {
+    return this.usersService.removeFavoriteHotel(user.sub, hotelId);
+  }
   @Get('me')
   async getMyProfile(@CurrentUser() user: AuthenticatedUser) {
     const profile = await this.usersService.findById(user.sub);

@@ -48,6 +48,8 @@ describe('FlightsService', () => {
       aggregate: vi.fn(),
       findOneAndUpdate: vi.fn(),
       updateOne: vi.fn(),
+      updateMany: vi.fn(() => query({ modifiedCount: 0 })),
+      exists: vi.fn().mockResolvedValue(null),
     };
     flightBookingModel = { find: vi.fn(), findOne: vi.fn(), exists: vi.fn() };
     airlinesService = { findById: vi.fn() };
@@ -85,6 +87,7 @@ describe('FlightsService', () => {
     flightModel.create.mockResolvedValue(created);
 
     const result = await service.create({
+      flightNumber: 'GIU204',
       airlineId: AIRLINE_ID,
       originAirportId: ORIGIN_ID,
       destinationAirportId: DESTINATION_ID,
@@ -95,6 +98,8 @@ describe('FlightsService', () => {
 
     expect(result).toBe(created);
     expect(flightModel.create).toHaveBeenCalledWith(expect.objectContaining({
+      flightNumber: 'GIU204',
+      departureLocalDate: '2026-12-15',
       departureTime: new Date('2026-12-15T08:00:00.000Z'),
       arrivalTime: new Date('2026-12-15T10:00:00.000Z'),
       cabins: [expect.objectContaining({ capacity: 10, availableSeats: 10, heldSeats: 0 })],
@@ -104,6 +109,15 @@ describe('FlightsService', () => {
       action: 'flight.created',
       targetId: FLIGHT_ID,
     }));
+  });
+
+  it('advances past scheduled flights to Departed on startup and periodically', async () => {
+    await service.onModuleInit();
+    expect(flightModel.updateMany).toHaveBeenCalledWith(
+      { status: FlightStatus.SCHEDULED, departureTime: { $lte: expect.any(Date) } },
+      { $set: { status: FlightStatus.DEPARTED } },
+    );
+    service.onModuleDestroy();
   });
 
   it('reserves seats with one conditional atomic update', async () => {

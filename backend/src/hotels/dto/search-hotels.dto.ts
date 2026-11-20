@@ -18,6 +18,11 @@ export class SearchHotelsDto {
   @IsOptional()
   @IsString()
   destination?: string;
+  @ApiPropertyOptional({ example: 'EG', description: 'Two-letter code from the seeded countries dataset' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{2}$/)
+  countryCode?: string;
   @ApiPropertyOptional({ example: '2026-12-15' })
   @IsOptional()
   @IsDateString({ strict: true, strictSeparator: true })
@@ -34,6 +39,12 @@ export class SearchHotelsDto {
   @IsInt()
   @Min(1)
   guests?: number;
+  @ApiPropertyOptional({ minimum: 1, default: 1, description: 'Minimum number of individually bookable rooms required for the entire stay' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rooms = 1;
   @ApiPropertyOptional({ minimum: 0 })
   @IsOptional()
   @Type(() => Number)

@@ -49,10 +49,10 @@ export class NotificationsService {
     const page = Math.max(1, Math.floor(options.page ?? 1));
     const limit = Math.min(
       100,
-      Math.max(1, Math.floor(options.limit ?? 20)),
+      Math.max(1, Math.floor(options.limit ?? 10)),
     );
 
-    const filter: Record<string, unknown> = {
+    const filter: { userId: Types.ObjectId; isRead?: boolean } = {
       userId: new Types.ObjectId(userId),
     };
 
@@ -60,7 +60,8 @@ export class NotificationsService {
       filter.isRead = false;
     }
 
-    const [notifications, total] = await Promise.all([
+    const unread = { userId: filter.userId, isRead: false };
+    const [notifications, total, unreadCount] = await Promise.all([
       this.notificationModel
         .find(filter)
         .sort({ createdAt: -1 })
@@ -68,10 +69,12 @@ export class NotificationsService {
         .limit(limit)
         .exec(),
       this.notificationModel.countDocuments(filter).exec(),
+      this.notificationModel.countDocuments(unread).exec(),
     ]);
 
     return {
       notifications,
+      unreadCount,
       pagination: {
         page,
         limit,

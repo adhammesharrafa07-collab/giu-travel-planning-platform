@@ -59,7 +59,7 @@ describe('UsersService', () => {
     expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'active' }),
       expect.objectContaining({ $set: expect.objectContaining({ status: 'deactivated', name: 'Deleted user' }) }),
-      { new: true },
+      { returnDocument: 'after' },
     );
   });
 
@@ -96,6 +96,6 @@ describe('UsersService', () => {
     expect(pipeline[0].$set.failedLoginAttempts.$add).toEqual([
       { $ifNull: ['$failedLoginAttempts', 0] }, 1,
     ]);
-    expect(options).toEqual({ new: true, updatePipeline: true });
+    expect(options).toEqual({ returnDocument: 'after', updatePipeline: true });
   });
 });

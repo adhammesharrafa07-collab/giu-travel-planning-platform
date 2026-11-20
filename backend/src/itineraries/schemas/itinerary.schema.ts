@@ -28,6 +28,7 @@ export class Activity {
   @Prop({ type: String, default: null }) attractionId: string | null;
   @Prop({ type: String, default: null }) time: string | null;
   @Prop({ type: [ActivityImageSchema], default: [] }) images: ActivityImage[];
+  @Prop({ type: String, default: null, maxlength: 2048 }) bookingUrl: string | null;
 }
 export const ActivitySchema = SchemaFactory.createForClass(Activity);
 
@@ -72,6 +73,7 @@ export class Itinerary {
   ownerId: Types.ObjectId;
   @Prop({ required: true, trim: true }) title: string;
   @Prop({ required: true }) countryCode: string;
+  @Prop({ type: [String], default: [] }) countryCodes: string[];
   @Prop({ required: true }) startDate: string;
   @Prop({ type: String, enum: Object.values(Visibility), default: Visibility.PRIVATE })
   visibility: Visibility;
@@ -86,6 +88,7 @@ export class Itinerary {
 export type ItineraryDocument = HydratedDocument<Itinerary>;
 export const ItinerarySchema = SchemaFactory.createForClass(Itinerary);
 ItinerarySchema.index({ visibility: 1, countryCode: 1, createdAt: -1 });
+ItinerarySchema.index({ visibility: 1, countryCodes: 1, createdAt: -1 });
 ItinerarySchema.index({ 'days.activities._id': 1 });
 ItinerarySchema.index({ 'days.budgets._id': 1 });
 ItinerarySchema.index({ 'transportCosts._id': 1 });
