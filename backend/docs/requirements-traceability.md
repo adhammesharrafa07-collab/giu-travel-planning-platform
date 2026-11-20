@@ -25,7 +25,7 @@ Audit date: 2026-11-20. Sources: `Final_ SP1_Reviewed_Requirements.xlsx` (`Manda
 - `npm run seed:check`: Exit 0 ("Validated 8 countries, 8 cities, 8 airports, 8 attractions and 7 currencies.").
 - `npm run test:e2e`: Exit 0 (AppController e2e smoke passed).
 - `npm run test:member8`: Exit 0 (all 24 HTTP scenarios passed against isolated MongoDB replica set).
-- Full OpenAPI / Swagger documentation: 145 operations across 118 paths, matching 100% of required PDF Section 8 endpoints.
+- Full OpenAPI / Swagger documentation: 146 operations across 119 paths, matching 100% of required PDF Section 8 endpoints.
 
 ---
 

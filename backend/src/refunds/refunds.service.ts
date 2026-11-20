@@ -116,6 +116,7 @@ export class RefundsService {
       appliedPolicy: booking.policiesSnapshot,
     });
 
+    let result: StripeRefund & { error?: { message?: string } };
     try {
       const form = new URLSearchParams({
         payment_intent: payment.providerPaymentIntentId,
@@ -132,37 +133,8 @@ export class RefundsService {
         },
         body: form,
       });
-      const result = await response.json() as StripeRefund & { error?: { message?: string } };
+      result = await response.json() as StripeRefund & { error?: { message?: string } };
       if (!response.ok) throw new BadRequestException(result.error?.message ?? 'Payment provider rejected the refund');
-
-      refund.providerRefundId = result.id;
-      refund.status = result.status === 'succeeded'
-        ? RefundStatus.SUCCEEDED
-        : result.status === 'failed'
-          ? RefundStatus.FAILED
-          : RefundStatus.PROCESSING;
-      if (refund.status === RefundStatus.SUCCEEDED) {
-        refund.processedAt = new Date();
-        const cumulative = alreadyRefunded + amount;
-        payment.status = cumulative >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
-        if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
-        await payment.save();
-        await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
-      }
-      await refund.save();
-      if (refund.status === RefundStatus.SUCCEEDED) {
-        await this.notificationsService.notify(
-          String(booking.userId), NotificationType.REFUND_PROCESSED,
-          'Your booking refund has been processed.',
-          { bookingId: String(booking._id), refundId: String(refund._id), amount: refund.amount, currency: refund.currency },
-        );
-        await this.auditLogsService.log({
-          actorId: String(booking.userId), action: 'flight_booking_refund_processed',
-          targetType: 'refund', targetId: String(refund._id),
-          details: { bookingId: String(booking._id), amount: refund.amount, currency: refund.currency },
-        });
-      }
-      return refund;
     } catch (error) {
       refund.status = RefundStatus.FAILED;
       refund.failureMessage = error instanceof Error ? error.message : 'Refund provider request failed';
@@ -171,6 +143,56 @@ export class RefundsService {
       if (error instanceof BadRequestException) throw error;
       throw new ServiceUnavailableException('Refund provider is unavailable');
     }
+
+    refund.providerRefundId = result.id;
+    refund.status = result.status === 'succeeded'
+      ? RefundStatus.SUCCEEDED
+      : result.status === 'failed'
+        ? RefundStatus.FAILED
+        : result.status === 'canceled'
+          ? RefundStatus.CANCELLED
+          : RefundStatus.PROCESSING;
+    if (refund.status === RefundStatus.SUCCEEDED) refund.processedAt = new Date();
+    await refund.save();
+
+    if ([RefundStatus.SUCCEEDED, RefundStatus.PROCESSING].includes(refund.status)) {
+      const cancelled = await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
+      if (!cancelled) {
+        const currentBooking = await this.bookingModel.findById(bookingId).select('status').exec();
+        if (currentBooking?.status !== FlightBookingStatus.CANCELLED) {
+          throw new ConflictException('Flight booking state changed during cancellation');
+        }
+      }
+      await this.notificationsService.notify(
+        String(booking.userId), NotificationType.BOOKING_CANCELLED,
+        refund.status === RefundStatus.PROCESSING
+          ? 'Your flight booking was cancelled. The refund is being processed.'
+          : 'Your flight booking was cancelled.',
+        { bookingId: String(booking._id), refundId: String(refund._id), refundStatus: refund.status },
+      );
+      await this.auditLogsService.log({
+        actorId: String(booking.userId), action: 'flight_booking_cancelled',
+        targetType: 'flight_booking', targetId: bookingId,
+        details: { refundId: String(refund._id), refundStatus: refund.status },
+      });
+    }
+    if (refund.status === RefundStatus.SUCCEEDED) {
+      const cumulative = alreadyRefunded + amount;
+      payment.status = cumulative >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
+      if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
+      await payment.save();
+      await this.notificationsService.notify(
+        String(booking.userId), NotificationType.REFUND_PROCESSED,
+        'Your booking refund has been processed.',
+        { bookingId: String(booking._id), refundId: String(refund._id), amount: refund.amount, currency: refund.currency },
+      );
+      await this.auditLogsService.log({
+        actorId: String(booking.userId), action: 'flight_booking_refund_processed',
+        targetType: 'refund', targetId: String(refund._id),
+        details: { bookingId: String(booking._id), amount: refund.amount, currency: refund.currency },
+      });
+    }
+    return refund;
   }
 
   async quoteHotelCancellation(bookingId: string, userId: string) {
@@ -244,6 +266,7 @@ export class RefundsService {
       reason: 'Hotel booking cancellation',
       appliedPolicy: booking.cancellationPolicySnapshot,
     });
+    let result: StripeRefund & { error?: { message?: string } };
     try {
       const form = new URLSearchParams({
         payment_intent: intentId,
@@ -261,27 +284,8 @@ export class RefundsService {
         },
         body: form,
       });
-      const result = await response.json() as StripeRefund & { error?: { message?: string } };
+      result = await response.json() as StripeRefund & { error?: { message?: string } };
       if (!response.ok) throw new BadRequestException(result.error?.message ?? 'Payment provider rejected the refund');
-      refund.providerRefundId = result.id;
-      refund.status = result.status === 'succeeded' ? RefundStatus.SUCCEEDED : result.status === 'failed' ? RefundStatus.FAILED : RefundStatus.PROCESSING;
-      if (refund.status === RefundStatus.SUCCEEDED) {
-        refund.processedAt = new Date();
-        payment.status = alreadyRefunded + amount >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
-        if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
-        await payment.save();
-        await this.cancelHotelBookingAndReleaseRooms(booking);
-        await this.notificationsService.notify(
-          userId, NotificationType.REFUND_PROCESSED, 'Your hotel booking refund was processed.',
-          { bookingId, refundId: String(refund._id), amount, currency: payment.currency },
-        );
-        await this.auditLogsService.log({
-          actorId: userId, action: 'hotel_booking_refund_processed', targetType: 'refund',
-          targetId: String(refund._id), details: { bookingId, amount, currency: payment.currency },
-        });
-      }
-      await refund.save();
-      return refund;
     } catch (error) {
       refund.status = RefundStatus.FAILED;
       refund.failureMessage = error instanceof Error ? error.message : 'Refund provider request failed';
@@ -290,6 +294,46 @@ export class RefundsService {
       if (error instanceof BadRequestException) throw error;
       throw new ServiceUnavailableException('Refund provider is unavailable');
     }
+
+    refund.providerRefundId = result.id;
+    refund.status = result.status === 'succeeded'
+      ? RefundStatus.SUCCEEDED
+      : result.status === 'failed'
+        ? RefundStatus.FAILED
+        : result.status === 'canceled'
+          ? RefundStatus.CANCELLED
+          : RefundStatus.PROCESSING;
+    if (refund.status === RefundStatus.SUCCEEDED) refund.processedAt = new Date();
+    await refund.save();
+
+    if ([RefundStatus.SUCCEEDED, RefundStatus.PROCESSING].includes(refund.status)) {
+      await this.cancelHotelBookingAndReleaseRooms(booking);
+      await this.notificationsService.notify(
+        userId, NotificationType.BOOKING_CANCELLED,
+        refund.status === RefundStatus.PROCESSING
+          ? 'Your hotel booking was cancelled. The refund is being processed.'
+          : 'Your hotel booking was cancelled.',
+        { bookingId, refundId: String(refund._id), refundStatus: refund.status },
+      );
+      await this.auditLogsService.log({
+        actorId: userId, action: 'hotel_booking_cancelled', targetType: 'hotel_booking',
+        targetId: bookingId, details: { refundId: String(refund._id), refundStatus: refund.status },
+      });
+    }
+    if (refund.status === RefundStatus.SUCCEEDED) {
+      payment.status = alreadyRefunded + amount >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
+      if (payment.status === PaymentStatus.REFUNDED) payment.refundedAt = new Date();
+      await payment.save();
+      await this.notificationsService.notify(
+        userId, NotificationType.REFUND_PROCESSED, 'Your hotel booking refund was processed.',
+        { bookingId, refundId: String(refund._id), amount, currency: payment.currency },
+      );
+      await this.auditLogsService.log({
+        actorId: userId, action: 'hotel_booking_refund_processed', targetType: 'refund',
+        targetId: String(refund._id), details: { bookingId, amount, currency: payment.currency },
+      });
+    }
+    return refund;
   }
 
   private async cancelHotelBookingAndReleaseRooms(booking: HotelBookingDocument) {
@@ -301,7 +345,13 @@ export class RefundsService {
           { $set: { status: HotelBookingStatus.CANCELLED, cancelledAt: new Date() } },
           { session },
         ).exec();
-        if (!result.modifiedCount) throw new ConflictException('Hotel booking state changed during cancellation');
+        if (!result.modifiedCount) {
+          const current = await this.hotelBookingModel.findById(booking._id)
+            .select('status').session(session).exec();
+          if (current?.status !== HotelBookingStatus.CANCELLED) {
+            throw new ConflictException('Hotel booking state changed during cancellation');
+          }
+        }
         await this.hotelRoomNightLockModel.deleteMany({ bookingId: booking._id }, { session }).exec();
       });
     } finally {

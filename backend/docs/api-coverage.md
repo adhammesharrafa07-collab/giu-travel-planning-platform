@@ -6,7 +6,7 @@ Compared against Section 8, â€œMilestone 1: Required Backend API and DB Setup,â€
 
 - UI: `http://localhost:3001/api/docs`
 - OpenAPI JSON: `http://localhost:3001/api/docs-json`
-- Live process check: booted the full Nest application against temporary in-memory MongoDB; OpenAPI JSON returned HTTP 200, with **145 operations across 118 paths** and cookie authentication documented. The team Atlas database was not used by this boot check.
+- Live process check: booted the full Nest application against temporary in-memory MongoDB; OpenAPI JSON returned HTTP 200, with **146 operations across 119 paths** and cookie authentication documented. The team Atlas database was not used by this boot check.
 - Parsed the PDF's Section 8 tables and compared all **119 listed route operations** to Swagger after normalizing path parameter names. **No mandatory PDF operation is missing.** 114 method/path operations match exactly; the five differences below are all optional.
 - `npm run test:member8` separately asserts Swagger contains the 27 itinerary mandatory operations and multipart upload schema.
 
@@ -35,7 +35,7 @@ Compared against Section 8, â€œMilestone 1: Required Backend API and DB Setup,â€
 
 ## Executed HTTP operations
 
-On the November 20 verification run, all 145 operations returned a 2xx response in 24 passing scenarios. The test client sent HTTP requests to the full Nest application backed by an isolated MongoDB replica set. Each row records the status codes observed on the route that Express matched. Errors in the table were expected test cases. Run `npm run test:member8` with the `PRINT_SWAGGER_COVERAGE` environment variable set to `1` to reproduce the ledger.
+On the November 20 verification run, all 146 operations were exercised across 24 passing integration tests. The test client sent HTTP requests to the full Nest application backed by an isolated MongoDB replica set. Each row records the status codes observed on the route that Express matched; expected validation, authorization, and conflict errors are included. Run `npm run test:member8` with the `PRINT_SWAGGER_COVERAGE` environment variable set to `1` to reproduce the ledger.
 
 The scenarios exercised both booking histories, role-specific admin and moderator routes, concurrent hotel holds, payment retries, downloaded PDFs, round-trip refunds, and signed webhook replay. Stripe, mail, Cloudinary and exchange-rate provider responses in these scenarios used local doubles. The test client was Supertest. Browser interaction with Swagger UI and execution against Atlas are separate checks.
 
