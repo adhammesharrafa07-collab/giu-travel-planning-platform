@@ -8,7 +8,7 @@ export interface UploadedImageFile {
 }
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png']);
 
 @Injectable()
 export class UploadsService {
@@ -19,7 +19,7 @@ export class UploadsService {
       throw new BadRequestException('An image file is required.');
     }
     if (!ALLOWED_IMAGE_TYPES.has(file.mimetype)) {
-      throw new BadRequestException('Only JPEG, PNG, and WebP images are allowed.');
+      throw new BadRequestException('Only JPEG and PNG images are allowed.');
     }
     if (file.size > MAX_IMAGE_BYTES) {
       throw new BadRequestException('Image size must not exceed 5 MB.');

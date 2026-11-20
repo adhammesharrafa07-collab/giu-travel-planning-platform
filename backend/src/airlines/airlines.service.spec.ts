@@ -4,6 +4,7 @@ import { Airline } from './schemas/airline.schema.js';
 import { UsersService } from '../users/users.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { AirlinesService } from './airlines.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
 
 const AIRLINE_ID = '507f1f77bcf86cd799439011';
 const USER_ID = '507f1f77bcf86cd799439012';
@@ -33,6 +34,7 @@ describe('AirlinesService', () => {
         { provide: getModelToken(Airline.name), useValue: airlineModel },
         { provide: UsersService, useValue: usersService },
         { provide: AuditLogsService, useValue: auditLogsService },
+        { provide: UploadsService, useValue: { saveImage: vi.fn(), deleteImage: vi.fn() } },
       ],
     }).compile();
 

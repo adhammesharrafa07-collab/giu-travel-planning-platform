@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 
 import {
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiBody,
   ApiConsumes,
   ApiOperation,
@@ -32,6 +32,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { PostsQueryDto } from './dto/posts-query.dto.js';
 
 interface UploadedImageFile {
   buffer: Buffer;
@@ -48,7 +49,7 @@ export class PostsController {
 
   @HttpPost()
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Create a post' })
   create(
     @CurrentUser() user: AuthenticatedUser,
@@ -62,16 +63,16 @@ export class PostsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'tag', required: false, type: String })
+  @ApiQuery({ name: 'q', required: false, type: String, description: 'Search by title, tag, or author name; ordered by likes plus comments' })
   findAll(
-    @Query() pagination: PaginationDto,
-    @Query('tag') tag?: string,
+    @Query() query: PostsQueryDto,
   ) {
-    return this.postsService.findAll(pagination, tag);
+    return this.postsService.findAll(query, query.tag, query.q);
   }
 
   @Get('mine')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'List the authenticated user posts' })
   findMine(
     @CurrentUser() user: AuthenticatedUser,
@@ -88,7 +89,7 @@ export class PostsController {
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Update your own post' })
   update(
     @Param('id') id: string,
@@ -100,7 +101,7 @@ export class PostsController {
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Delete your own post' })
   remove(
     @Param('id') id: string,
@@ -111,7 +112,7 @@ export class PostsController {
 
   @HttpPost(':id/images')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @UseInterceptors(FileInterceptor('image', { limits: { fileSize: 5 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -135,37 +136,20 @@ export class PostsController {
     return this.postsService.addPostImage(id, user.sub, file);
   }
 
-  @Delete(':id/images')
+  @Delete(':id/images/:imageId')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Remove an image from your own post' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        publicId: {
-          type: 'string',
-          example: 'travel-planning/posts/example',
-        },
-      },
-      required: ['publicId'],
-    },
-  })
   removePostImage(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
-    @Body('publicId') publicId: string,
+    @Param('imageId') imageId: string,
   ) {
-    return this.postsService.removePostImage(
-      id,
-      user.sub,
-      publicId,
-    );
+    return this.postsService.removePostImage(id, user.sub, imageId);
   }
-
   @HttpPost(':id/like')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Like a published post' })
   likePost(
     @Param('id') id: string,
@@ -176,7 +160,7 @@ export class PostsController {
 
   @Delete(':id/like')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiCookieAuth('access_token')
   @ApiOperation({ summary: 'Remove your like from a post' })
   unlikePost(
     @Param('id') id: string,

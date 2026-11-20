@@ -4,6 +4,8 @@ import {
   ExecutionContext,
   Injectable,
   UnauthorizedException,
+  ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
@@ -60,6 +62,10 @@ export class JwtAuthGuard implements CanActivate {
         );
       }
 
+      if (user.mustChangePassword && !request.path.endsWith('/auth/change-password')) {
+        throw new ForbiddenException('You must change your temporary password before continuing');
+      }
+
       request.user = {
         sub: user._id.toString(),
         email: user.email,
@@ -69,7 +75,7 @@ export class JwtAuthGuard implements CanActivate {
 
       return true;
     } catch (error: unknown) {
-      if (error instanceof UnauthorizedException) {
+      if (error instanceof HttpException) {
         throw error;
       }
 

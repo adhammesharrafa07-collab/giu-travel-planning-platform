@@ -4,6 +4,7 @@ export type HotelBookingDocument = HydratedDocument<HotelBooking>;
 export enum HotelBookingStatus {
   HELD = 'held',
   CONFIRMED = 'confirmed',
+  COMPLETED = 'completed',
   FAILED = 'failed',
   CANCELLED = 'cancelled',
   EXPIRED = 'expired',
@@ -17,6 +18,8 @@ export class HotelBooking {
   @Prop({ type: [Object], required: true }) rooms: Array<{
     roomId: Types.ObjectId;
     roomType: string;
+    adults?: number;
+    childrenAges?: number[];
     pricePerNight: number;
     nightlyPrices: number[];
   }>;
@@ -26,6 +29,8 @@ export class HotelBooking {
   @Prop({ type: Number, required: true, min: 0 }) quotedTotal: number;
   @Prop({ type: String, default: null }) currency: string | null;
   @Prop({ type: Boolean, required: true }) policyAccepted: boolean;
+  @Prop({ type: String, unique: true, sparse: true, uppercase: true })
+  bookingReference: string | null;
   @Prop({ type: Date, required: true }) policyAcceptedAt: Date;
   @Prop({ type: Object, default: {} }) cancellationPolicySnapshot: {
     description?: string;
@@ -42,6 +47,7 @@ export class HotelBooking {
   @Prop({ type: Types.ObjectId, ref: 'Payment', default: null })
   paymentId: Types.ObjectId | null;
   @Prop({ type: Date, default: null }) cancelledAt: Date | null;
+  @Prop({ type: Date, default: null }) completedAt: Date | null;
 }
 export const HotelBookingSchema = SchemaFactory.createForClass(HotelBooking);
 HotelBookingSchema.index({ ownerId: 1, createdAt: -1 });

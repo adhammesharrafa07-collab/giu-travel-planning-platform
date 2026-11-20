@@ -17,6 +17,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUrl,
+  MaxLength,
   Matches,
   Max,
   Min,
@@ -30,11 +32,20 @@ export class CreateItineraryDto {
   @IsString()
   @IsNotEmpty()
   @Matches(/\S/)
+  @MaxLength(100)
   title: string;
-  @ApiProperty({ example: 'EG', description: 'Official Countries.csv code' })
+  @ApiPropertyOptional({ example: 'EG', description: 'Legacy single-country input; use countryCodes to select multiple countries' })
+  @IsOptional()
   @IsString()
   @Matches(/^[A-Z]{2}$/)
-  countryCode: string;
+  countryCode?: string;
+  @ApiPropertyOptional({ type: [String], example: ['EG', 'AE'], description: 'One or more official Countries.csv codes' })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @Matches(/^[A-Z]{2}$/, { each: true })
+  countryCodes?: string[];
   @ApiProperty({ example: '2026-12-15' })
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
@@ -76,6 +87,11 @@ export class CreateActivityDto {
   @IsOptional()
   @IsString()
   attractionId?: string | null;
+  @ApiPropertyOptional({ example: 'https://example.com/reservation', nullable: true, maxLength: 2048 })
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @MaxLength(2048)
+  bookingUrl?: string | null;
   @ApiPropertyOptional({ example: '09:30', nullable: true })
   @IsOptional()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)

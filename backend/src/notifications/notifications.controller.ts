@@ -11,7 +11,7 @@ import {
   DefaultValuePipe,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiQuery,
   ApiTags,
@@ -29,7 +29,7 @@ interface AuthenticatedRequest extends Request {
 }
 
 @ApiTags('Notifications')
-@ApiBearerAuth()
+@ApiCookieAuth('access_token')
 @UseGuards(JwtAuthGuard)
 @Controller('notifications')
 export class NotificationsController {
@@ -49,7 +49,7 @@ export class NotificationsController {
   async getNotifications(
     @Req() req: AuthenticatedRequest,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Query('unreadOnly') unreadOnly?: string,
   ) {
     return this.notificationsService.findForUser(this.getUserId(req), {

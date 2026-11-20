@@ -18,6 +18,8 @@ import { UsersService } from '../users/users.service.js';
 import { UpdateBaggagePolicyDto } from './dto/update-baggage-policy.dto.js';
 import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dto.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
+import type { UploadedImageFile } from '../uploads/uploads.service.js';
 
 @Injectable()
 export class AirlinesService {
@@ -26,6 +28,7 @@ export class AirlinesService {
     private readonly airlineModel: Model<AirlineDocument>,
     private readonly usersService: UsersService,
     private readonly auditLogsService: AuditLogsService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async create(dto: CreateAirlineDto, actorId: string): Promise<AirlineDocument> {
@@ -37,10 +40,9 @@ export class AirlinesService {
       throw new ConflictException('Airline code already exists');
     }
 
-    const airline = await this.airlineModel.create({
-      ...dto,
-      code: dto.code.toUpperCase(),
-    });
+    const airline = await this.airlineModel.create(
+      Object.assign({}, dto, { code: dto.code.toUpperCase() }),
+    );
     await this.auditLogsService.log({
       actorId,
       action: 'airline.created',
@@ -137,7 +139,9 @@ export class AirlinesService {
   airline.baggagePolicy = {
     carryOnAllowanceKg: dto.carryOnAllowanceKg,
     checkedBaggageAllowanceKg: dto.checkedBaggageAllowanceKg,
-    extraBaggagePricePerKg: dto.extraBaggagePricePerKg,
+    extraBaggagePricePerKg: dto.extraBaggagePricePerKg ?? 0,
+    extraBagPrice: dto.extraBagPrice,
+    maxExtraBagsPerPassenger: dto.maxExtraBagsPerPassenger,
     currency: dto.currency?.toUpperCase() ?? 'USD',
   };
 
@@ -176,4 +180,26 @@ async updateCancellationPolicy(
   });
   return updated;
 }
-}
+
+  async updateLogo(id: string, actorId: string, role: string, file: UploadedImageFile) {
+    await this.assertCanManageAirline(id, actorId, role);
+    const airline = await this.findById(id);
+    const uploaded = await this.uploads.saveImage(file);
+    const oldPublicId = airline.logoPublicId;
+    airline.logo = uploaded.imageUrl;
+    airline.logoPublicId = uploaded.publicId;
+    try {
+      await airline.save();
+    } catch (error) {
+      await this.uploads.deleteImage(uploaded.publicId);
+      throw error;
+    }
+    if (oldPublicId) await this.uploads.deleteImage(oldPublicId);
+    await this.auditLogsService.log({
+      actorId,
+      action: 'airline.logo_updated',
+      targetType: 'airline',
+      targetId: id,
+    });
+    return airline;
+  }}

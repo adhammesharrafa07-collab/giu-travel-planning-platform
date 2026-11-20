@@ -13,8 +13,14 @@ export class BaggagePolicy {
   @Prop({ required: true, min: 0 })
   checkedBaggageAllowanceKg: number;
 
-  @Prop({ required: true, min: 0 })
+  @Prop({ required: true, min: 0, default: 0 })
   extraBaggagePricePerKg: number;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  extraBagPrice: number;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  maxExtraBagsPerPassenger: number;
 
   @Prop({ required: true, default: 'USD', uppercase: true })
   currency: string;
@@ -69,12 +75,16 @@ export class Airline {
   })
   code: string;
 
+  @Prop({ type: Boolean, default: true, index: true })
+  isActive: boolean;
+
   @Prop({
     type: String,
     trim: true,
     default: null,
   })
   logo: string | null;
+  @Prop({ type: String, default: null }) logoPublicId: string | null;
 
   @Prop({
     type: BaggagePolicySchema,

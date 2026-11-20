@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import type { PipelineStage } from 'mongoose';
 
 import { Post, PostStatus } from './schemas/post.schema.js';
 import { Comment } from './schemas/comment.schema.js';
@@ -20,6 +21,7 @@ export interface CreatePostInput {
   content: string;
   tags?: string[];
   status?: PostStatus;
+  itineraryId?: string;
 }
 
 export interface UpdatePostInput {
@@ -27,8 +29,8 @@ export interface UpdatePostInput {
   content?: string;
   tags?: string[];
   status?: PostStatus;
+  itineraryId?: string | null;
 }
-
 interface UploadedImageFile {
   buffer: Buffer;
   mimetype: string;
@@ -53,6 +55,39 @@ export class PostsService {
     private readonly uploadsService: UploadsService,
   ) {}
 
+  private async withEngagementCounts<T extends { _id: Types.ObjectId }>(items: T[]) {
+    if (!items.length) return items.map((item) => Object.assign(item, { likeCount: 0, commentCount: 0 }));
+    const ids = items.map((item) => item._id);
+    const [likes, comments] = await Promise.all([
+      this.likeModel.aggregate([
+        { $match: { postId: { $in: ids } } },
+        { $group: { _id: '$postId', count: { $sum: 1 } } },
+      ]).exec(),
+      this.commentModel.aggregate([
+        { $match: { postId: { $in: ids }, isHidden: false } },
+        { $group: { _id: '$postId', count: { $sum: 1 } } },
+      ]).exec(),
+    ]);
+    const likeCounts = new Map(likes.map((row: { _id: Types.ObjectId; count: number }) => [String(row._id), row.count]));
+    const commentCounts = new Map(comments.map((row: { _id: Types.ObjectId; count: number }) => [String(row._id), row.count]));
+    return items.map((item) => {
+      const plain = typeof (item as any).toObject === 'function' ? (item as any).toObject() : item;
+      return Object.assign(plain, {
+        likeCount: likeCounts.get(String(item._id)) ?? 0,
+        commentCount: commentCounts.get(String(item._id)) ?? 0,
+      });
+    });
+  }
+
+  private async requirePublicItinerary(id: string, authorId: string) {
+    this.validateObjectId(id, 'itinerary');
+    const itinerary = await this.userModel.db.collection('itineraries').findOne({
+      _id: new Types.ObjectId(id), visibility: 'public',
+    }, { projection: { ownerId: 1 } });
+    if (!itinerary) throw new BadRequestException('Only a public itinerary may be attached');
+    if (String(itinerary.ownerId) !== authorId) throw new ForbiddenException('Only the itinerary owner may attach it');
+    return new Types.ObjectId(id);
+  }
   async create(authorId: string, input: CreatePostInput): Promise<Post> {
     this.validateObjectId(authorId, 'author');
 
@@ -76,28 +111,75 @@ export class PostsService {
       status,
       images: [],
       isHidden: false,
+      itineraryId: input.itineraryId ? await this.requirePublicItinerary(input.itineraryId, authorId) : null,
+
     });
 
     return post.save();
   }
 
-  async findAll(pagination: PaginationDto, tag?: string) {
+  async findAll(pagination: PaginationDto, tag?: string, keyword?: string) {
     const page = Math.max(1, pagination.page || 1);
     const limit = Math.min(100, Math.max(1, pagination.limit || 10));
 
     const filter: Record<string, unknown> = {
       status: PostStatus.PUBLISHED,
       isHidden: false,
+
     };
 
     if (tag?.trim()) {
       filter.tags = tag.trim().toLowerCase();
     }
 
+    const normalizedKeyword = keyword?.trim();
+    if (normalizedKeyword) {
+      const escapedKeyword = normalizedKeyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const keywordRegex = new RegExp(escapedKeyword, 'i');
+      const matchingAuthors = await this.userModel
+        .find({ status: UserStatus.ACTIVE, name: keywordRegex })
+        .select('_id')
+        .lean()
+        .exec();
+      filter.$or = [
+        { title: keywordRegex },
+        { tags: keywordRegex },
+        { authorId: { $in: matchingAuthors.map((author) => author._id) } },
+      ];
+
+      const pipeline: PipelineStage[] = [
+        { $match: filter },
+        { $lookup: { from: this.likeModel.collection.name, localField: '_id', foreignField: 'postId', as: '_likes' } },
+        { $lookup: {
+          from: this.commentModel.collection.name,
+          let: { postId: '$_id' },
+          pipeline: [{ $match: { isHidden: false, $expr: { $eq: ['$postId', '$$postId'] } } }],
+          as: '_comments',
+        } },
+        { $addFields: {
+          likeCount: { $size: '$_likes' },
+          commentCount: { $size: '$_comments' },
+          interactionScore: { $add: [{ $size: '$_likes' }, { $size: '$_comments' }] },
+          excerpt: { $substrCP: ['$content', 0, 200] },
+        } },
+        { $sort: { interactionScore: -1, createdAt: -1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+        { $project: { _likes: 0, _comments: 0, content: 0 } },
+      ];
+      const [items, total] = await Promise.all([
+        this.postModel.populate(await this.postModel.aggregate(pipeline).exec(), [
+          { path: 'authorId', select: 'name role' },
+          { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+        ]),
+        this.postModel.countDocuments(filter).exec(),
+      ]);
+      return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    }
+
     const [items, total] = await Promise.all([
       this.postModel
         .find(filter)
-        .populate('authorId', 'name role')
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -105,9 +187,13 @@ export class PostsService {
 
       this.postModel.countDocuments(filter).exec(),
     ]);
+    const itemsWithCounts = await this.withEngagementCounts(await this.postModel.populate(items, [
+      { path: 'authorId', select: 'name role' },
+      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+    ]));
 
     return {
-      items,
+      items: itemsWithCounts,
       pagination: {
         page,
         limit,
@@ -151,12 +237,12 @@ export class PostsService {
       authorId: new Types.ObjectId(authorId),
       status: PostStatus.PUBLISHED,
       isHidden: false,
+
     };
 
     const [items, total] = await Promise.all([
       this.postModel
         .find(filter)
-        .populate('authorId', 'name role')
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -164,11 +250,19 @@ export class PostsService {
 
       this.postModel.countDocuments(filter).exec(),
     ]);
+    const itemsWithCounts = await this.withEngagementCounts(await this.postModel.populate(items, [
+      { path: 'authorId', select: 'name role' },
+      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+    ]));
+    const publicItineraries = await this.postModel.db.collection('itineraries').find({
+      ownerId: new Types.ObjectId(authorId), visibility: 'public',
+    }, { projection: { title: 1, countryCode: 1, countryCodes: 1, startDate: 1, days: 1, updatedAt: 1 } }).sort({ updatedAt: -1 }).toArray();
 
     return {
       author,
+      publicItineraries,
       posts: {
-        items,
+        items: itemsWithCounts,
         pagination: {
           page,
           limit,
@@ -199,9 +293,10 @@ export class PostsService {
 
       this.postModel.countDocuments(filter).exec(),
     ]);
+    const itemsWithCounts = await this.withEngagementCounts(items);
 
     return {
-      items,
+      items: itemsWithCounts,
       pagination: {
         page,
         limit,
@@ -211,7 +306,7 @@ export class PostsService {
     };
   }
 
-  async findOne(id: string): Promise<Post> {
+  async findOne(id: string): Promise<Post & { likeCount: number; commentCount: number }> {
     this.validateObjectId(id, 'post');
 
     const post = await this.postModel
@@ -219,15 +314,17 @@ export class PostsService {
         _id: new Types.ObjectId(id),
         status: PostStatus.PUBLISHED,
         isHidden: false,
+
       })
       .populate('authorId', 'name role')
+        .populate({ path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } })
       .exec();
 
     if (!post) {
       throw new NotFoundException('Post not found.');
     }
 
-    return post;
+    return (await this.withEngagementCounts([post]))[0]!;
   }
 
   async update(
@@ -279,6 +376,10 @@ export class PostsService {
 
     if (input.status !== undefined) {
       post.status = input.status;
+    }
+
+    if (input.itineraryId !== undefined) {
+      post.itineraryId = input.itineraryId === null ? null : await this.requirePublicItinerary(input.itineraryId, authorId);
     }
 
     return post.save();
@@ -333,12 +434,12 @@ export class PostsService {
     }
 
     if (
-      !['image/jpeg', 'image/png', 'image/webp'].includes(
+      !['image/jpeg', 'image/png'].includes(
         file.mimetype,
       )
     ) {
       throw new BadRequestException(
-        'Only JPEG, PNG, and WebP images are allowed.',
+        'Only JPEG and PNG images are allowed.',
       );
     }
 
@@ -359,6 +460,10 @@ export class PostsService {
       );
     }
 
+    if (post.images.length >= 5) {
+      throw new BadRequestException('A post can have at most 5 images.');
+    }
+
     const uploadedImage = await this.uploadsService.saveImage(file);
 
     try {
@@ -373,7 +478,7 @@ export class PostsService {
 
     return {
       message: 'Image uploaded successfully.',
-      image: uploadedImage,
+      image: post.images[post.images.length - 1],
       post,
     };
   }
@@ -381,16 +486,11 @@ export class PostsService {
   async removePostImage(
     postId: string,
     authorId: string,
-    publicId: string,
+    imageId: string,
   ) {
     this.validateObjectId(postId, 'post');
     this.validateObjectId(authorId, 'author');
-
-    if (!publicId?.trim()) {
-      throw new BadRequestException(
-        'Image public ID is required.',
-      );
-    }
+    this.validateObjectId(imageId, 'image');
 
     const post = await this.postModel.findById(postId).exec();
 
@@ -405,7 +505,7 @@ export class PostsService {
     }
 
     const imageIndex = post.images.findIndex(
-      (image) => image.publicId === publicId,
+      (image) => image._id?.toString() === imageId,
     );
 
     if (imageIndex === -1) {
@@ -415,7 +515,8 @@ export class PostsService {
     }
 
     // Remove from the database only after Cloudinary deletion succeeds.
-    await this.uploadsService.deleteImage(publicId);
+    const publicId = post.images[imageIndex]?.publicId;
+    if (publicId) await this.uploadsService.deleteImage(publicId);
 
     post.images.splice(imageIndex, 1);
     await post.save();
@@ -437,13 +538,14 @@ export class PostsService {
     const filter = {
       postId: new Types.ObjectId(postId),
       isHidden: false,
+
     };
 
     const [items, total] = await Promise.all([
       this.commentModel
         .find(filter)
         .populate('authorId', 'name role')
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: 1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .exec(),
@@ -481,6 +583,7 @@ export class PostsService {
       authorId: new Types.ObjectId(authorId),
       content: content.trim(),
       isHidden: false,
+
     });
 
     return comment.save();

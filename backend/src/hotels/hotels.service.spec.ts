@@ -5,7 +5,25 @@ import { UsersService } from '../users/users.service.js';
 import { Hotel } from './schemas/hotel.schema.js';
 import { Room } from './schemas/room.schema.js';
 import { RoomAvailability } from './schemas/room-availability.schema.js';
-import { HotelsService } from './hotels.service.js';
+import { HotelsService, selectRoomsForGuests } from './hotels.service.js';
+
+describe('selectRoomsForGuests', () => {
+  const rooms = [
+    { roomName: 'small', capacity: 2, pricePerNight: 80 },
+    { roomName: 'large', capacity: 4, pricePerNight: 120 },
+    { roomName: 'medium', capacity: 3, pricePerNight: 100 },
+  ];
+
+  it('requires the requested number of free rooms and combined occupancy', () => {
+    expect(selectRoomsForGuests(rooms, 2, 8)).toBeNull();
+    expect(selectRoomsForGuests(rooms, 2, 6)?.map((room) => room.roomName)).toEqual(['large', 'medium']);
+    expect(selectRoomsForGuests(rooms, 1, 4)?.map((room) => room.roomName)).toEqual(['large']);
+  });
+
+  it('returns no room set if fewer than the requested rooms are available', () => {
+    expect(selectRoomsForGuests([rooms[0]!], 2, 2)).toBeNull();
+  });
+});
 
 describe('HotelsService.isRoomAvailable', () => {
   const roomId = '507f1f77bcf86cd799439011';
@@ -39,8 +57,11 @@ describe('HotelsService.isRoomAvailable', () => {
       roomModel,
       availabilityModel,
       { exists: vi.fn().mockResolvedValue(null) } as any,
+      {} as any,
+      {} as any,
       {} as UsersService,
       {} as Connection,
+      {} as any,
     );
   });
 
@@ -92,7 +113,7 @@ describe('HotelsService.isRoomAvailable', () => {
   });
 
   it('returns the booking currency and applies nightly price overrides', async () => {
-    const find = vi.mocked(availabilityModel.find);
+    const find = vi.spyOn(availabilityModel, 'find');
     find.mockReturnValue({
       lean: vi.fn().mockReturnValue({
         exec: vi
@@ -102,7 +123,7 @@ describe('HotelsService.isRoomAvailable', () => {
           ]),
       }),
     } as never);
-    await expect(service.getBookingCurrency(roomId)).resolves.toBeNull();
+    await expect(service.getBookingCurrency(roomId)).resolves.toBe('USD');
     await expect(
       service.getRoomNightlyPrices(
         roomId,

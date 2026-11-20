@@ -8,7 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiQuery,
   ApiTags,
@@ -20,11 +20,11 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { UserRole } from '../users/schemas/user.schema.js';
 import { ReportStatus } from './schemas/report.schema.js';
-import { ReviewReportDto } from './dto/review-report.dto.js';
+import { ReportsQueryDto, ReviewReportDto } from './dto/review-report.dto.js';
 import { ReportsService } from './reports.service.js';
 
 @ApiTags('Admin Reports')
-@ApiBearerAuth()
+@ApiCookieAuth('access_token')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
 @Controller('admin/reports')
@@ -34,8 +34,10 @@ export class AdminReportsController {
   @Get()
   @ApiOperation({ summary: 'List reports for administrators' })
   @ApiQuery({ name: 'status', required: false, enum: ReportStatus })
-  findAll(@Query('status') status?: ReportStatus) {
-    return this.reportsService.findAll(status);
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  findAll(@Query() query: ReportsQueryDto) {
+    return this.reportsService.findAll(query.status, query);
   }
 
   @Get(':id')

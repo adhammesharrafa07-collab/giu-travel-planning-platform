@@ -324,7 +324,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     if (webhookEvent) {
       webhookEvent = await this.webhookEventModel.findOneAndUpdate(
         { _id: webhookEvent._id, processedAt: null, $or: [{ processingAt: null }, { processingAt: { $lte: new Date(now.getTime() - 5 * 60_000) } }] },
-        { $set: { processingAt: now } }, { new: true },
+        { $set: { processingAt: now } }, { returnDocument: 'after' },
       ).exec();
       if (!webhookEvent) return { received: true, duplicate: true };
     } else {
@@ -465,16 +465,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       if (refund.bookingType === RefundBookingType.HOTEL) {
         await this.hotelBookingsService.markRefundedCancelled(String(refund.bookingId));
       } else {
-        const cancelledBooking = await this.bookingModel.findOneAndUpdate(
-          { _id: refund.bookingId, status: FlightBookingStatus.CONFIRMED },
-          { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
-          { new: true },
-        ).exec();
-        if (cancelledBooking) {
-          await Promise.all(cancelledBooking.legs.map((leg) =>
-            this.flightsService.releaseConfirmedSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-          ));
-        }
+        await this.flightsService.cancelConfirmedBookingAndReleaseSeats(String(refund.bookingId));
       }
       if (!wasAlreadySucceeded) {
         await this.notificationsService.notify(
@@ -527,10 +518,12 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   private async notifyPaymentSuccess(payment: PaymentDocument) {
     const type = this.bookingType(payment);
+    const booking = await this.bookingForPayment(type, String(payment.bookingId));
+    const bookingReference = booking?.bookingReference ?? null;
     await this.notificationsService.notify(
       String(payment.userId), NotificationType.BOOKING_CONFIRMED,
-      `Your ${type} booking payment was confirmed.`,
-      { bookingId: String(payment.bookingId), bookingType: type, paymentId: String(payment._id) },
+      `Your ${type} booking payment was confirmed${bookingReference ? ` (reference ${bookingReference})` : ''}.`,
+      { bookingId: String(payment.bookingId), bookingType: type, paymentId: String(payment._id), bookingReference },
     );
     await this.auditLogsService.log({
       actorId: String(payment.userId), action: `${type}_booking_payment_succeeded`,
@@ -558,7 +551,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       await this.flightBookingsService.reholdFailedBookingForRetry(String(payment.bookingId), userId);
     }
     return this.createIntent(String(payment.bookingId), userId, {
-      idempotencyKey: `retry-${payment._id}-${randomUUID()}`,
+      idempotencyKey: `retry-${String(payment._id)}-${randomUUID()}`,
     }, type);
   }
 
@@ -643,9 +636,11 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   private async stripeRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const secret = this.configService.get<string>('STRIPE_SECRET_KEY');
     if (!secret) throw new ServiceUnavailableException('Stripe is not configured');
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${secret}`);
     const response = await fetch(`https://api.stripe.com${path}`, {
       ...init,
-      headers: { Authorization: `Bearer ${secret}`, ...init.headers },
+      headers,
     });
     const payload = await response.json() as T & { error?: { message?: string } };
     if (!response.ok) {

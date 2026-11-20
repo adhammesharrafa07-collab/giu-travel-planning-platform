@@ -7,6 +7,7 @@ import { PaymentsService } from './payments.service.js';
 import { Payment } from './schemas/payment.schema.js';
 import { FlightBooking } from '../flight-bookings/schemas/flight-booking.schema.js';
 import { HotelBooking } from '../hotel-bookings/hotel-booking.schema.js';
+import { PaymentBookingType } from './schemas/payment.schema.js';
 import { PaymentWebhookEvent } from './schemas/payment-webhook-event.schema.js';
 import { Refund } from '../refunds/schemas/refund.schema.js';
 import { FlightsService } from '../flights/flights.service.js';
@@ -26,7 +27,11 @@ describe('PaymentsService Stripe webhook verification', () => {
   const bookingModel = { findById: vi.fn(), findOneAndUpdate: vi.fn() };
   const hotelBookingModel = { findById: vi.fn(), findOneAndUpdate: vi.fn(), updateOne: vi.fn() };
   const refundModel = { findOne: vi.fn(), aggregate: vi.fn() };
-  const flightsService = { releaseConfirmedSeats: vi.fn().mockResolvedValue(undefined) };
+  const flightsService = { cancelConfirmedBookingAndReleaseSeats: vi.fn().mockResolvedValue(true) };
+  const flightBookingsService = {
+    markPaid: vi.fn(),
+    markPaymentFailed: vi.fn().mockResolvedValue(undefined),
+  };
   const notificationsService = { notify: vi.fn().mockResolvedValue(undefined) };
   const auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
   const hotelBookingsService = {
@@ -36,7 +41,7 @@ describe('PaymentsService Stripe webhook verification', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    flightsService.releaseConfirmedSeats.mockResolvedValue(undefined);
+    flightBookingsService.markPaymentFailed.mockResolvedValue(undefined);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PaymentsService,
@@ -47,7 +52,7 @@ describe('PaymentsService Stripe webhook verification', () => {
         { provide: getModelToken(Refund.name), useValue: refundModel },
         { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue(secret) } },
         { provide: FlightsService, useValue: flightsService },
-        { provide: FlightBookingsService, useValue: {} },
+        { provide: FlightBookingsService, useValue: flightBookingsService },
         { provide: HotelBookingsService, useValue: hotelBookingsService },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: AuditLogsService, useValue: auditLogsService },
@@ -82,6 +87,27 @@ describe('PaymentsService Stripe webhook verification', () => {
     expect(webhookEventModel.create).not.toHaveBeenCalled();
   });
 
+  it('includes the confirmed hotel reservation reference in the notification', async () => {
+    const payment = {
+      _id: '507f1f77bcf86cd799439014',
+      bookingId: '507f1f77bcf86cd799439015',
+      userId: '507f1f77bcf86cd799439016',
+      bookingType: PaymentBookingType.HOTEL,
+    };
+    hotelBookingModel.findById.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ bookingReference: 'HT-AB12CD34EF' }),
+    });
+
+    await (service as any).notifyPaymentSuccess(payment);
+
+    expect(notificationsService.notify).toHaveBeenCalledWith(
+      payment.userId,
+      'booking_confirmed',
+      expect.stringContaining('HT-AB12CD34EF'),
+      expect.objectContaining({ bookingReference: 'HT-AB12CD34EF' }),
+    );
+  });
+
   it('finalizes a completed refund once and releases confirmed seat inventory', async () => {
     const { payload, header } = signedEvent('refund.updated', {
       id: 're_test_1', status: 'succeeded', metadata: { refundRecordId: '507f1f77bcf86cd799439014' },
@@ -103,22 +129,17 @@ describe('PaymentsService Stripe webhook verification', () => {
     refundModel.findOne.mockReturnValue({ exec: vi.fn().mockResolvedValue(refund) });
     refundModel.aggregate.mockReturnValue({ exec: vi.fn().mockResolvedValue([{ total: 50 }]) });
     paymentModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(payment) });
-    bookingModel.findOneAndUpdate.mockReturnValue({ exec: vi.fn().mockResolvedValue({
-      legs: [{ flightId: '507f1f77bcf86cd799439018', cabinClass: 'economy', seatCount: 2 }],
-    }) });
 
     await expect(service.handleStripeWebhook(payload, header)).resolves.toEqual({ received: true });
     expect(refund.status).toBe('succeeded');
     expect(payment.status).toBe('partially_refunded');
-    expect(flightsService.releaseConfirmedSeats).toHaveBeenCalledWith(
-      '507f1f77bcf86cd799439018', 'economy', 2,
-    );
+    expect(flightsService.cancelConfirmedBookingAndReleaseSeats).toHaveBeenCalledWith(refund.bookingId);
     expect(notificationsService.notify).toHaveBeenCalledOnce();
     expect(eventRecord.processedAt).toBeInstanceOf(Date);
   });
 
   it('cancels Stripe intents when their booking hold has expired', async () => {
-    const payment = { _id: 'payment-1', providerPaymentIntentId: 'pi_expired', status: 'processing' };
+    const payment = { _id: 'payment-1', bookingId: 'booking-1', providerPaymentIntentId: 'pi_expired', status: 'processing' };
     paymentModel.find.mockReturnValue({ exec: vi.fn().mockResolvedValue([payment]) });
     bookingModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue({
       status: 'expired', holdExpiresAt: new Date(Date.now() - 1000),
@@ -137,6 +158,7 @@ describe('PaymentsService Stripe webhook verification', () => {
       { _id: payment._id, status: 'processing' },
       { $set: expect.objectContaining({ status: 'cancelled', failureMessage: 'Booking hold expired' }) },
     );
+    expect(flightBookingsService.markPaymentFailed).toHaveBeenCalledWith('booking-1');
     vi.unstubAllGlobals();
   });
 

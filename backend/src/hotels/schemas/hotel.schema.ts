@@ -22,6 +22,13 @@ export class HotelPolicies {
 
 export const HotelPoliciesSchema = SchemaFactory.createForClass(HotelPolicies);
 
+@Schema()
+export class HotelImage {
+  _id: Types.ObjectId;
+  @Prop({ required: true }) imageUrl: string;
+  @Prop({ required: true }) publicId: string;
+}
+export const HotelImageSchema = SchemaFactory.createForClass(HotelImage);
 @Schema({ timestamps: true })
 export class Hotel {
   @Prop({ required: true, trim: true }) name: string;
@@ -36,11 +43,12 @@ export class Hotel {
   @Prop({ required: true, match: /^([01]\d|2[0-3]):[0-5]\d$/ })
   checkOutTime: string;
   @Prop({ type: [String], default: [] }) amenities: string[];
+  @Prop({ type: [HotelImageSchema], default: [] }) images: HotelImage[];
   @Prop({ type: HotelPoliciesSchema, default: () => ({}) })
   policies: HotelPolicies;
   @Prop({ type: Boolean, default: true, index: true }) isActive: boolean;
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
-  moderatorId: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'User', default: null, index: true })
+  moderatorId: Types.ObjectId | null;
 }
 
 export const HotelSchema = SchemaFactory.createForClass(Hotel);

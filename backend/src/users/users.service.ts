@@ -9,6 +9,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { Connection } from 'mongoose';
 import { User, UserDocument, UserStatus } from './schemas/user.schema.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @Injectable()
 export class UsersService {
@@ -42,13 +43,27 @@ export class UsersService {
     return this.userModel.findById(id).exec();
   }
 
-  async findAll(): Promise<UserDocument[]> {
-    return this.userModel
-      .find()
-      .select('-password -sessionId -refreshTokenHash')
-      .exec();
+  async findAll(query: { page?: number; limit?: number; search?: string; role?: string; status?: string } = {}) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const filter: Record<string, unknown> = {};
+    if (query.role) filter.role = query.role;
+    if (query.status) filter.status = query.status;
+    const search = query.search?.trim();
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [
+        { name: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+    const [items, total] = await Promise.all([
+      this.userModel.find(filter).select('-password -sessionId -refreshTokenHash')
+        .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).exec(),
+      this.userModel.countDocuments(filter).exec(),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
-
   async updateProfile(id: string, updates: {
     name?: string;
     email?: string;
@@ -95,7 +110,7 @@ export class UsersService {
       ? { status }
       : { status, sessionId: null, refreshTokenHash: null, lastActivityAt: null };
     const user = await this.userModel
-      .findByIdAndUpdate(id, update, { new: true, runValidators: true })
+      .findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true })
       .select('-password')
       .exec();
 
@@ -106,6 +121,33 @@ export class UsersService {
     return user;
   }
 
+  async setEmailVerification(userId: string, tokenHash: string, expiresAt: Date) {
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, {
+      $set: { emailVerified: false, emailVerificationTokenHash: tokenHash, emailVerificationExpiresAt: expiresAt },
+    }).exec();
+  }
+
+  async findByEmailVerificationHash(tokenHash: string) {
+    return this.userModel.findOne({ emailVerificationTokenHash: tokenHash })
+      .select('+emailVerificationTokenHash').exec();
+  }
+
+  async markEmailVerified(userId: string) {
+    return this.userModel.findByIdAndUpdate(userId, {
+      $set: { emailVerified: true, emailVerificationTokenHash: null, emailVerificationExpiresAt: null },
+    }, { returnDocument: 'after' }).exec();
+  }
+
+  async setPasswordResetToken(userId: string, tokenHash: string, expiresAt: Date) {
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, {
+      $set: { passwordResetTokenHash: tokenHash, passwordResetExpiresAt: expiresAt },
+    }).exec();
+  }
+
+  async findByPasswordResetHash(tokenHash: string) {
+    return this.userModel.findOne({ passwordResetTokenHash: tokenHash })
+      .select('+passwordResetTokenHash').exec();
+  }
   async updatePassword(
     id: string,
     hashedPassword: string,
@@ -117,6 +159,8 @@ export class UsersService {
         {
           password: hashedPassword,
           mustChangePassword: requireChangeAtNextLogin,
+          passwordResetTokenHash: null,
+          passwordResetExpiresAt: null,
           sessionId: null,
           refreshTokenHash: null,
           lastActivityAt: null,
@@ -163,7 +207,7 @@ export class UsersService {
           },
         },
       ],
-      { new: true, updatePipeline: true },
+      { returnDocument: 'after', updatePipeline: true },
     ).exec();
   }
 
@@ -220,7 +264,7 @@ export class UsersService {
         lastActivityAt: { $gt: new Date(now.getTime() - idleTimeoutMs) },
       },
       { $set: { lastActivityAt: now } },
-      { new: true },
+      { returnDocument: 'after' },
     ).exec();
   }
 
@@ -241,7 +285,7 @@ export class UsersService {
         lastActivityAt: { $gt: new Date(now.getTime() - idleTimeoutMs) },
       },
       { $set: { refreshTokenHash: nextTokenHash, lastActivityAt: now } },
-      { new: true },
+      { returnDocument: 'after' },
     ).select('+refreshTokenHash +sessionId').exec();
   }
 
@@ -253,6 +297,36 @@ export class UsersService {
     ).exec();
   }
 
+  async listFavoriteHotels(userId: string, pagination: PaginationDto = new PaginationDto()) {
+    if (!Types.ObjectId.isValid(userId)) throw new BadRequestException('Invalid user ID');
+    const user = await this.userModel.findById(userId).select('favoriteHotels').exec();
+    const ids = user?.favoriteHotels ?? [];
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    if (!ids.length) return { items: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+    const filter = { _id: { $in: ids }, isActive: { $ne: false } };
+    const hotels = this.connection.collection('hotels');
+    const [items, total] = await Promise.all([
+      hotels.find(filter).sort({ name: 1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      hotels.countDocuments(filter),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
+  async addFavoriteHotel(userId: string, hotelId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(hotelId)) throw new BadRequestException('Invalid user or hotel ID');
+    const id = new Types.ObjectId(hotelId);
+    const exists = await this.connection.collection('hotels').findOne({ _id: id, isActive: { $ne: false } });
+    if (!exists) throw new NotFoundException('Hotel not found');
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $addToSet: { favoriteHotels: id } }).exec();
+    return { hotelId, favorited: true };
+  }
+
+  async removeFavoriteHotel(userId: string, hotelId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(hotelId)) throw new BadRequestException('Invalid user or hotel ID');
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $pull: { favoriteHotels: new Types.ObjectId(hotelId) } }).exec();
+    return { hotelId, favorited: false };
+  }
   async deactivateAccount(userId: string): Promise<{ message: string }> {
     if (!Types.ObjectId.isValid(userId)) throw new BadRequestException('Invalid account ID');
     const userObjectId = new Types.ObjectId(userId);
@@ -274,7 +348,7 @@ export class UsersService {
         })
       : null;
     const upcomingHotel = await this.connection.collection('hotelbookings').findOne({
-      userId: userObjectId,
+      $or: [{ ownerId: userObjectId }, { userId: userObjectId }],
       status: 'confirmed',
       checkOut: { $gt: now },
     });
@@ -295,7 +369,7 @@ export class UsersService {
           lastActivityAt: null,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     ).exec();
     if (!result) throw new NotFoundException('Active account not found');
 

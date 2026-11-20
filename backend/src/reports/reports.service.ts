@@ -14,6 +14,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationType } from '../notifications/schemas/notification.schema.js';
 import { PostsService } from '../posts/posts.service.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @Injectable()
 export class ReportsService {
@@ -75,14 +76,21 @@ export class ReportsService {
     }
   }
 
-  async findAll(status?: ReportStatus): Promise<Report[]> {
+  async findAll(status?: ReportStatus, pagination: PaginationDto = new PaginationDto()) {
     if (status && !Object.values(ReportStatus).includes(status)) {
       throw new BadRequestException('Invalid report status');
     }
 
     const filter = status ? { status } : {};
 
-    return this.reportModel.find(filter).sort({ createdAt: -1 }).exec();
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    const [items, total] = await Promise.all([
+      this.reportModel.find(filter).sort({ createdAt: -1 })
+        .skip((page - 1) * limit).limit(limit).exec(),
+      this.reportModel.countDocuments(filter).exec(),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   async findOne(id: string): Promise<Report> {
@@ -153,7 +161,7 @@ export class ReportsService {
             reviewedAt: new Date(),
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       )
       .exec();
 

@@ -9,6 +9,7 @@ import {
   AuditLog,
   AuditLogDocument,
 } from './schemas/audit-log.schema.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @Injectable()
 export class AuditLogsService {
@@ -35,10 +36,14 @@ export class AuditLogsService {
     return auditLog.save();
   }
 
-  async findAll(): Promise<AuditLogDocument[]> {
-    return this.auditLogModel
-      .find()
-      .sort({ createdAt: -1 })
-      .exec();
+  async findAll(pagination: PaginationDto = new PaginationDto()) {
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    const [items, total] = await Promise.all([
+      this.auditLogModel.find().sort({ createdAt: -1 })
+        .skip((page - 1) * limit).limit(limit).exec(),
+      this.auditLogModel.countDocuments().exec(),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 }

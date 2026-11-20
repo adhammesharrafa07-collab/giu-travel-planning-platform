@@ -4,7 +4,8 @@ import {
   IsEnum,
   IsNumber,
   IsOptional,
-  IsString,
+  IsIn,
+  IsInt,
   Min,
 } from 'class-validator';
 import { CabinClass } from '../schemas/flight.schema.js';
@@ -15,17 +16,27 @@ export class CreateFlightCabinDto {
   class: CabinClass;
 
   @ApiProperty({ example: 180, minimum: 1 })
-  @IsNumber()
+  @IsInt()
   @Min(1)
   capacity: number;
 
-  @ApiProperty({ example: 250, minimum: 0 })
+  @ApiProperty({ example: 250, minimum: 0.01 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  price: number;
+
+  @ApiProperty({ example: 1, minimum: 0, description: 'Free baggage piece count for this cabin' })
+  @IsInt()
+  @Min(0)
+  freeBaggageCount: number;
+
+  @ApiProperty({ example: 23, minimum: 0, description: 'Maximum weight in kg per baggage piece' })
   @IsNumber()
   @Min(0)
-  price: number;
+  maxWeightKgPerBag: number;
 
   @ApiProperty({ example: 'USD', default: 'USD' })
   @IsOptional()
-  @IsString()
+  @IsIn(['USD'], { message: 'All prices must use the platform currency (USD)' })
   currency = 'USD';
 }

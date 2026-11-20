@@ -1,6 +1,14 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { PaginationDto } from '../../common/dto/pagination.dto.js';
 import { ReportStatus } from '../schemas/report.schema.js';
+
+export class ReportsQueryDto extends PaginationDto {
+  @ApiPropertyOptional({ enum: ReportStatus })
+  @IsOptional()
+  @IsEnum(ReportStatus)
+  status?: ReportStatus;
+}
 
 export class ReviewReportDto {
   @ApiPropertyOptional({

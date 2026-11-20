@@ -13,8 +13,12 @@ describe('HotelsService.deleteRoom', () => {
   const hotelId = '507f1f77bcf86cd799439012';
   const roomId = '507f1f77bcf86cd799439011';
   const userId = '507f1f77bcf86cd799439013';
-  const locks = { exists: vi.fn() };
-  const rooms = { findOne: vi.fn(), updateOne: vi.fn() };
+  const activeLock = vi.fn();
+  const locks = { exists: () => ({ session: activeLock }) };
+  const history = vi.fn();
+  const cleanup = vi.fn();
+  const session = {};
+  const rooms = { findOneAndDelete: vi.fn() };
   let service: HotelsService;
 
   beforeEach(() => {
@@ -22,30 +26,38 @@ describe('HotelsService.deleteRoom', () => {
     const hotels = {
       findOne: vi.fn(() => ({ exec: vi.fn().mockResolvedValue({ _id: hotelId, moderatorId: userId }) })),
     };
-    rooms.findOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: roomId, hotelId }) });
-    rooms.updateOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) });
-    locks.exists.mockResolvedValue(null);
+    rooms.findOneAndDelete.mockReturnValue({ exec: async () => ({ _id: roomId }) });
+    activeLock.mockResolvedValue(null);
+    history.mockResolvedValue(null);
     service = new HotelsService(
       hotels as unknown as Model<Hotel>,
       rooms as unknown as Model<Room>,
-      {} as Model<RoomAvailability>,
+      { deleteMany: () => ({ exec: cleanup }) } as unknown as Model<RoomAvailability>,
       locks as unknown as Model<HotelRoomNightLock>,
+      {} as any,
+      {} as any,
       { findById: vi.fn().mockResolvedValue({ role: UserRole.HOTEL_MODERATOR, assignedHotel: hotelId }) } as unknown as UsersService,
-      {} as Connection,
+      { transaction: (work: (value: object) => Promise<unknown>) => work(session),
+        collection: () => ({ findOne: history }) } as unknown as Connection,
+      {} as any,
     );
   });
 
-  it('refuses to deactivate a room with an active reservation lock', async () => {
-    locks.exists.mockResolvedValue({ _id: 'active-lock' });
+  it('rejects deletion of a currently held room', async () => {
+    activeLock.mockResolvedValue({ _id: 'hold' });
     await expect(service.deleteRoom(hotelId, roomId, userId)).rejects.toBeInstanceOf(ConflictException);
-    expect(rooms.updateOne).not.toHaveBeenCalled();
+    expect(cleanup).not.toHaveBeenCalled();
   });
 
-  it('soft-deactivates a room once no active reservation locks remain', async () => {
+  it('rejects deletion of a room with past reservation history', async () => {
+    history.mockResolvedValue({ _id: 'past-stay' });
+    await expect(service.deleteRoom(hotelId, roomId, userId)).rejects.toBeInstanceOf(ConflictException);
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it('removes the never-reserved room and its calendar overrides together', async () => {
     await expect(service.deleteRoom(hotelId, roomId, userId)).resolves.toEqual({ deleted: true, roomId });
-    expect(rooms.updateOne).toHaveBeenCalledWith(
-      { _id: expect.anything(), hotelId: expect.anything(), isActive: true },
-      { $set: { isActive: false } },
-    );
+    expect(rooms.findOneAndDelete).toHaveBeenCalledWith({ _id: expect.anything(), hotelId: expect.anything() }, { session });
+    expect(cleanup).toHaveBeenCalledOnce();
   });
 });

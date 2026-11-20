@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { CreateRefundDto } from './dto/create-refund.dto.js';
 import { RefundsService } from './refunds.service.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @ApiTags('Refunds')
 @Controller()
@@ -25,8 +26,10 @@ export class RefundsController {
 
   @Get('refunds')
   @ApiOperation({ summary: 'List the current user’s refund requests' })
-  findMine(@CurrentUser() user: AuthenticatedUser) {
-    return this.refundsService.findForUser(user.sub);
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  findMine(@CurrentUser() user: AuthenticatedUser, @Query() pagination: PaginationDto) {
+    return this.refundsService.findForUser(user.sub, pagination);
   }
 
   @Get('refunds/:id')

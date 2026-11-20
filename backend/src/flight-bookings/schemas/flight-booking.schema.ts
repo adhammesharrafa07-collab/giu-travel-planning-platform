@@ -6,13 +6,23 @@ export type FlightBookingDocument = HydratedDocument<FlightBooking>;
 export enum FlightBookingStatus {
   HELD = 'held',
   CONFIRMED = 'confirmed',
+  COMPLETED = 'completed',
   CANCELLED = 'cancelled',
   EXPIRED = 'expired',
   FAILED = 'failed',
 }
 
+export enum PassengerType {
+  ADULT = 'adult',
+  CHILD = 'child',
+  INFANT = 'infant',
+}
+
 @Schema({ _id: false })
 export class Passenger {
+  @Prop({ type: String, enum: Object.values(PassengerType), required: false })
+  passengerType?: PassengerType;
+
   @Prop({ required: true, trim: true })
   firstName: string;
 
@@ -27,6 +37,9 @@ export class Passenger {
 
   @Prop({ required: true, type: Date })
   dateOfBirth: Date;
+
+  @Prop({ type: [Number], default: [] })
+  extraBagWeightsKg: number[];
 }
 
 export const PassengerSchema = SchemaFactory.createForClass(Passenger);
@@ -43,15 +56,19 @@ export class FlightBookingLeg {
   @Prop({
     type: String,
     required: true,
-    enum: ['economy', 'business', 'first'],
+    enum: ['economy', 'premium_economy', 'business', 'first'],
   })
   cabinClass: string;
 
   @Prop({ required: true, min: 1 })
   seatCount: number;
 
+
   @Prop({ required: true, min: 0 })
   unitPrice: number;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  baggageFee: number;
 
   @Prop({ required: true, default: 'USD', uppercase: true })
   currency: string;
@@ -59,6 +76,14 @@ export class FlightBookingLeg {
 
 export const FlightBookingLegSchema =
   SchemaFactory.createForClass(FlightBookingLeg);
+
+@Schema({ _id: false })
+export class FlightSeatSelection {
+  @Prop({ type: Types.ObjectId, required: true, ref: 'Flight' }) flightId: Types.ObjectId;
+  @Prop({ type: Number, required: true, min: 0 }) passengerIndex: number;
+  @Prop({ type: String, required: true }) seatNumber: string;
+}
+export const FlightSeatSelectionSchema = SchemaFactory.createForClass(FlightSeatSelection);
 
 @Schema({ timestamps: true })
 export class FlightBooking {
@@ -92,6 +117,8 @@ export class FlightBooking {
   })
   passengers: Passenger[];
 
+  @Prop({ type: [FlightSeatSelectionSchema], default: [] }) selectedSeats: FlightSeatSelection[];
+
   @Prop({ required: true, min: 0 })
   totalPrice: number;
 
@@ -124,6 +151,8 @@ export class FlightBooking {
 
   @Prop({ type: Date, default: null })
   confirmedAt: Date | null;
+  @Prop({ type: Date, default: null })
+  completedAt: Date | null;
 
   @Prop({ type: Date, default: null })
   cancelledAt: Date | null;

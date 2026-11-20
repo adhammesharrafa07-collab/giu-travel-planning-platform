@@ -31,7 +31,7 @@ export class MongoBookingEligibilityService implements BookingEligibilityService
 
     const checkOut = new Date(booking.checkOut as string | Date);
     const completed =
-      booking.status === 'confirmed' &&
+      ['confirmed', 'completed'].includes(String(booking.status)) &&
       !Number.isNaN(checkOut.getTime()) &&
       checkOut <= new Date();
     return {

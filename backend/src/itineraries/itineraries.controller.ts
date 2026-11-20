@@ -15,8 +15,10 @@ import {
   UseGuards,
   UseInterceptors,
   UsePipes,
+  Res,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -67,7 +69,7 @@ export class RejectNullFieldsPipe implements PipeTransform {
   transform(value: unknown) {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       for (const [key, entry] of Object.entries(value))
-        if (entry === null && !['attractionId', 'time'].includes(key))
+        if (entry === null && !['attractionId', 'time', 'bookingUrl'].includes(key))
           throw new BadRequestException(`${key} cannot be null`);
     }
     return value;
@@ -298,6 +300,14 @@ export class ItinerariesController {
     return this.service.summary(id, user.sub, query.currency);
   }
 
+  @Get(':id/pdf')
+  @OwnerOperation('BONUS: Download this itinerary as a PDF')
+  async pdf(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Res() response: Response) {
+    const pdf = await this.service.getPdf(id, user.sub);
+    response.type('application/pdf');
+    response.setHeader('Content-Disposition', `attachment; filename="itinerary-${id}.pdf"`);
+    response.send(pdf);
+  }
   @Post(':id/clone')
   @OwnerOperation(
     'ITN-21: Clone a public itinerary into an independent private copy',

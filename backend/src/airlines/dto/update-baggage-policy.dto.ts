@@ -2,6 +2,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   Length,
@@ -28,14 +29,27 @@ export class UpdateBaggagePolicyDto {
   @Min(0)
   checkedBaggageAllowanceKg: number;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 10,
     description: 'Price charged per additional kilogram',
   })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   extraBaggagePricePerKg: number;
+
+  @ApiProperty({ example: 40, minimum: 0.01, description: 'Price per additional baggage piece' })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.01)
+  extraBagPrice: number;
+
+  @ApiProperty({ example: 2, minimum: 0, description: 'Maximum extra baggage pieces per passenger' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  maxExtraBagsPerPassenger: number;
 
   @ApiPropertyOptional({
     example: 'USD',

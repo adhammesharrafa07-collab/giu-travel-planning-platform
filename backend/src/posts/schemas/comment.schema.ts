@@ -26,7 +26,7 @@ export class Comment {
     type: String,
     required: true,
     trim: true,
-    maxlength: 3000,
+    maxlength: 500,
   })
   content: string;
 
