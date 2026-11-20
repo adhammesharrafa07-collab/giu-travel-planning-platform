@@ -38,7 +38,8 @@ describe('PostsService public keyword search', () => {
 
     expect(userModel.find).toHaveBeenCalledWith({ status: UserStatus.ACTIVE, name: /ada\.\*/i });
     expect(aggregate).toHaveBeenCalledOnce();
-    const stages = aggregate.mock.calls[0][0] as Array<Record<string, any>>;
+    const calls = aggregate.mock.calls as unknown as Array<[Array<Record<string, any>>]>;
+    const stages = calls[0]![0];
     expect(stages[0]).toMatchObject({
       $match: {
         status: PostStatus.PUBLISHED,

@@ -38,20 +38,14 @@ export class Review {
   })
   authorId: Types.ObjectId;
 
-  @Prop({
-    required: true,
-    min: 1,
-    max: 5,
-  })
+  @Prop({ required: true, min: 1, max: 5 })
   rating: number;
 
-  @Prop({
-    required: true,
-    trim: true,
-    minlength: 1,
-    maxlength: 2000,
-  })
+  @Prop({ required: true, trim: true, minlength: 1, maxlength: 2000 })
   comment: string;
+
+  @Prop({ type: Boolean, default: false, index: true })
+  isHidden: boolean;
 
   @Prop({ type: ReviewReplySchema, default: null })
   moderatorReply: ReviewReply | null;

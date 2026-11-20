@@ -133,7 +133,7 @@ export class ReviewsService {
     const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
     const sort = this.getSort(query.sort);
-    const filter = { hotelId: new Types.ObjectId(hotelId) };
+    const filter = { hotelId: new Types.ObjectId(hotelId), isHidden: { $ne: true } };
 
     const [result] = await this.reviewModel.aggregate<{
       data: (Review & { authorName: string })[];

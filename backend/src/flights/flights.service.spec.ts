@@ -260,4 +260,87 @@ describe('FlightsService', () => {
       status: 400,
     });
   });
+
+  it('updates cabin baggage allowances and enforces FLT-30 Scheduled status', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    const futureDate = new Date(Date.now() + 86400000);
+    const cabinId = '507f1f77bcf86cd799439016';
+    const flight: any = {
+      _id: FLIGHT_ID,
+      airlineId: AIRLINE_ID,
+      status: FlightStatus.SCHEDULED,
+      departureTime: futureDate,
+      cabins: [
+        {
+          _id: cabinId,
+          class: 'economy',
+          capacity: 50,
+          price: 200,
+          bookedSeats: 5,
+          heldSeats: 0,
+          freeBaggageCount: 1,
+          maxWeightKgPerBag: 23,
+        },
+      ],
+      save: vi.fn(),
+    };
+    flight.save.mockImplementation(async () => flight);
+    flightModel.findById.mockReturnValue(query(flight));
+
+    const updated = await service.updateCabin(
+      FLIGHT_ID,
+      cabinId,
+      {
+        price: 220,
+        freeBaggageCount: 2,
+        maxWeightKgPerBag: 25,
+      } as any,
+      USER_ID,
+    );
+
+    expect(updated.cabins[0].price).toBe(220);
+    expect(updated.cabins[0].freeBaggageCount).toBe(2);
+    expect(updated.cabins[0].maxWeightKgPerBag).toBe(25);
+    expect(flight.save).toHaveBeenCalled();
+
+    // Rejects update if flight is Departed or in the past (FLT-30)
+    flight.departureTime = new Date(Date.now() - 1000);
+    await expect(
+      service.updateCabin(
+        FLIGHT_ID,
+        cabinId,
+        { price: 250 } as any,
+        USER_ID,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('returns bookings for a flight filtering only confirmed and cancelled statuses (FLT-29)', async () => {
+    usersService.findById.mockResolvedValue({ assignedAirline: AIRLINE_ID });
+    const flight: any = {
+      _id: FLIGHT_ID,
+      airlineId: AIRLINE_ID,
+      cabins: [
+        { class: 'economy', capacity: 100, bookedSeats: 10, heldSeats: 2 },
+      ],
+    };
+    flightModel.findById.mockReturnValue(query(flight));
+    const mockBookings = [
+      { bookingReference: 'BK1', status: 'confirmed' },
+      { bookingReference: 'BK2', status: 'cancelled' },
+    ];
+    flightBookingModel.find.mockReturnValue({
+      sort: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue(mockBookings),
+      }),
+    });
+
+    const result = await service.getBookingsForFlight(FLIGHT_ID, USER_ID);
+    expect(result).toHaveLength(2);
+    expect(flightBookingModel.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: { $in: ['confirmed', 'cancelled'] },
+      }),
+    );
+  });
 });

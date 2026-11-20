@@ -15,6 +15,7 @@ import { Like } from './schemas/like.schema.js';
 import { User, UserStatus } from '../users/schemas/user.schema.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
 import { UploadsService } from '../uploads/uploads.service.js';
+import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 
 export interface CreatePostInput {
   title: string;
@@ -255,7 +256,7 @@ export class PostsService {
       { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
     ]));
     const publicItineraries = await this.postModel.db.collection('itineraries').find({
-      ownerId: new Types.ObjectId(authorId), visibility: 'public',
+      ownerId: new Types.ObjectId(authorId), visibility: 'public', isHidden: { $ne: true },
     }, { projection: { title: 1, countryCode: 1, countryCodes: 1, startDate: 1, days: 1, updatedAt: 1 } }).sort({ updatedAt: -1 }).toArray();
 
     return {
@@ -306,21 +307,28 @@ export class PostsService {
     };
   }
 
-  async findOne(id: string): Promise<Post & { likeCount: number; commentCount: number }> {
+  async findOne(id: string, user?: AuthenticatedUser): Promise<Post & { likeCount: number; commentCount: number }> {
     this.validateObjectId(id, 'post');
 
     const post = await this.postModel
-      .findOne({
-        _id: new Types.ObjectId(id),
-        status: PostStatus.PUBLISHED,
-        isHidden: false,
-
-      })
+      .findById(id)
       .populate('authorId', 'name role')
-        .populate({ path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } })
+      .populate({ path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } })
       .exec();
 
     if (!post) {
+      throw new NotFoundException('Post not found.');
+    }
+
+    const authorIdStr = String((post.authorId as any)?._id ?? post.authorId);
+    const isAuthor = Boolean(user && authorIdStr === user.sub);
+    const isAdmin = Boolean(user && user.role === 'admin');
+
+    if (post.status !== PostStatus.PUBLISHED && !isAuthor && !isAdmin) {
+      throw new NotFoundException('Post not found.');
+    }
+
+    if (post.isHidden && !isAuthor && !isAdmin) {
       throw new NotFoundException('Post not found.');
     }
 
@@ -764,8 +772,48 @@ export class PostsService {
       return { authorId };
     }
 
+    if (normalizedType === 'review') {
+      const review = await this.userModel.db.collection('reviews').findOne({ _id: new Types.ObjectId(id) });
+      if (!review) {
+        throw new NotFoundException('Review not found.');
+      }
+
+      const authorId = String(review.authorId);
+
+      if (action === 'delete') {
+        await this.userModel.db.collection('reviews').deleteOne({ _id: new Types.ObjectId(id) });
+      } else {
+        await this.userModel.db.collection('reviews').updateOne(
+          { _id: new Types.ObjectId(id) },
+          { $set: { isHidden: action === 'hide' } },
+        );
+      }
+
+      return { authorId };
+    }
+
+    if (normalizedType === 'itinerary') {
+      const itinerary = await this.userModel.db.collection('itineraries').findOne({ _id: new Types.ObjectId(id) });
+      if (!itinerary) {
+        throw new NotFoundException('Itinerary not found.');
+      }
+
+      const authorId = String(itinerary.ownerId ?? itinerary.owner ?? itinerary.userId);
+
+      if (action === 'delete') {
+        await this.userModel.db.collection('itineraries').deleteOne({ _id: new Types.ObjectId(id) });
+      } else {
+        await this.userModel.db.collection('itineraries').updateOne(
+          { _id: new Types.ObjectId(id) },
+          { $set: { isHidden: action === 'hide' } },
+        );
+      }
+
+      return { authorId };
+    }
+
     throw new BadRequestException(
-      'Content type must be either post or comment.',
+      'Content type must be post, comment, review, or itinerary.',
     );
   }
 
