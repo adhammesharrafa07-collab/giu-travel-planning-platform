@@ -93,6 +93,21 @@ export class ReportsService {
     return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
+  async findAdminPage(status: ReportStatus | undefined, pagination: PaginationDto) {
+    if (status && !Object.values(ReportStatus).includes(status)) {
+      throw new BadRequestException('Invalid report status');
+    }
+    const page = Math.max(1, pagination.page ?? 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit ?? 10));
+    const filter = status ? { status } : {};
+    const [items, total] = await Promise.all([
+      this.reportModel.find(filter).populate('reporterId', 'name email')
+        .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean().exec(),
+      this.reportModel.countDocuments(filter).exec(),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
   async findOne(id: string): Promise<Report> {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('Invalid report ID');

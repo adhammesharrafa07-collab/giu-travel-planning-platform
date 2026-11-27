@@ -37,7 +37,7 @@ export class AdminReportsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findAll(@Query() query: ReportsQueryDto) {
-    return this.reportsService.findAll(query.status, query);
+    return this.reportsService.findAdminPage(query.status, query);
   }
 
   @Get(':id')

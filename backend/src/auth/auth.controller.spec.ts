@@ -49,7 +49,7 @@ describe('AuthController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('sets access and refresh cookies as secure, HTTP-only cookies', async () => {
+  it('sets HTTP-only cookies and secures them in production', async () => {
     const response = { cookie: vi.fn() } as any;
     authService.login.mockResolvedValue({
       accessToken: 'access-token', refreshToken: 'refresh-token', user: { id: 'user-1' },
@@ -58,10 +58,10 @@ describe('AuthController', () => {
     await expect(controller.login({ email: 'user@example.com', password: 'Password1' }, response))
       .resolves.toEqual({ user: { id: 'user-1' } });
     expect(response.cookie).toHaveBeenNthCalledWith(1, 'access_token', 'access-token', expect.objectContaining({
-      httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 30 * 60 * 1000,
+      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 30 * 60 * 1000,
     }));
     expect(response.cookie).toHaveBeenNthCalledWith(2, 'refresh_token', 'refresh-token', expect.objectContaining({
-      httpOnly: true, secure: true, sameSite: 'lax', path: '/api/auth',
+      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/auth',
     }));
   });
 

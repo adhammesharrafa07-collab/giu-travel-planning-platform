@@ -105,6 +105,10 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Invalid flight or seat count');
     }
 
+    const flightForProvider = await this.flightModel.findById(flightId).select('airlineId').session(session ?? null).lean().exec();
+    if (!flightForProvider) throw new BadRequestException('Flight is unavailable or does not have enough seats');
+    await this.airlinesService.assertProviderActive(String(flightForProvider.airlineId));
+
     const flight = await this.flightModel.findOneAndUpdate(
       {
         _id: new Types.ObjectId(flightId),
