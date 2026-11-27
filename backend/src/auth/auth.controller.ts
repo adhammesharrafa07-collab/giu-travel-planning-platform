@@ -219,16 +219,19 @@ export class AuthController {
   }
 
   private setAuthCookies(response: Response, accessToken: string, refreshToken: string) {
+    // Local development uses HTTP on localhost, where Secure cookies are not
+    // consistently accepted by browsers. Production must always use HTTPS.
+    const secure = process.env.NODE_ENV === 'production';
     response.cookie('access_token', accessToken, {
       httpOnly: true,
-      secure: true,
+      secure,
       sameSite: 'lax',
       path: '/',
       maxAge: 30 * 60 * 1000,
     });
     response.cookie('refresh_token', refreshToken, {
       httpOnly: true,
-      secure: true,
+      secure,
       sameSite: 'lax',
       path: '/api/auth',
       maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -236,15 +239,16 @@ export class AuthController {
   }
 
   private clearAuthCookies(response: Response) {
+    const secure = process.env.NODE_ENV === 'production';
     response.clearCookie('access_token', {
       httpOnly: true,
-      secure: true,
+      secure,
       sameSite: 'lax',
       path: '/',
     });
     response.clearCookie('refresh_token', {
       httpOnly: true,
-      secure: true,
+      secure,
       sameSite: 'lax',
       path: '/api/auth',
     });

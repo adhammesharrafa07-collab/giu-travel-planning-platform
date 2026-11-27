@@ -20,9 +20,17 @@ import {
 } from './schemas/moderator-assignment.schema.js';
 import { AdminBookingsQueryDto } from './dto/admin-bookings-query.dto.js';
 import { AdminAccountsQueryDto } from './dto/admin-accounts-query.dto.js';
+import { AdminProvidersQueryDto } from './dto/admin-providers-query.dto.js';
+import { AdminAuditQueryDto } from './dto/admin-audit-query.dto.js';
+import { AdminReferenceQueryDto } from './dto/admin-reference-query.dto.js';
+import { CreateHotelDto } from '../hotels/dto/create-hotel.dto.js';
 import { PostsService } from '../posts/posts.service.js';
 import { Airline } from '../airlines/schemas/airline.schema.js';
 import { Hotel } from '../hotels/schemas/hotel.schema.js';
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 @Injectable()
 export class AdminService {
@@ -40,7 +48,116 @@ export class AdminService {
   ) {}
 
   async getAccounts(query: AdminAccountsQueryDto) {
-    return this.usersService.findAll(query);
+    if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
+      throw new BadRequestException('The from date must be before the to date');
+    }
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const filter: Record<string, unknown> = {};
+    if (query.search?.trim()) {
+      const expression = new RegExp(escapeRegex(query.search.trim()), 'i');
+      filter.$or = [{ name: expression }, { email: expression }];
+    }
+    if (query.role) filter.role = query.role;
+    if (query.status) filter.status = query.status;
+    if (query.from || query.to) {
+      const range: Record<string, Date> = {};
+      if (query.from) range.$gte = new Date(query.from);
+      if (query.to) {
+        const end = new Date(query.to);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) end.setUTCHours(23, 59, 59, 999);
+        range.$lte = end;
+      }
+      filter.createdAt = range;
+    }
+    const collection = this.connection.collection('users');
+    const [items, total] = await Promise.all([
+      collection.find(filter, { projection: { password: 0, sessionId: 0, refreshTokenHash: 0, failedLoginAttempts: 0, lockUntil: 0 } })
+        .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      collection.countDocuments(filter),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
+  async getProviders(query: AdminProvidersQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const types: Array<'airline' | 'hotel'> = query.type ? [query.type] : ['airline', 'hotel'];
+    const search = query.search?.trim() ? new RegExp(escapeRegex(query.search.trim()), 'i') : undefined;
+    const results = await Promise.all(types.map(async (type) => {
+      const filter: Record<string, unknown> = {};
+      if (query.status === 'active') filter.isActive = { $ne: false };
+      if (query.status === 'deactivated') filter.isActive = false;
+      if (search) filter.name = search;
+      const collection = this.connection.collection(type === 'airline' ? 'airlines' : 'hotels');
+      const [items, total] = await Promise.all([
+        collection.find(filter).sort({ name: 1, _id: 1 }).limit((page - 1) * limit + limit).toArray(),
+        collection.countDocuments(filter),
+      ]);
+      return { type, items, total };
+    }));
+    const total = results.reduce((sum, value) => sum + value.total, 0);
+    const items = results.flatMap(({ type, items }) => items.map((item) => ({ ...item, type }) as Record<string, unknown> & { type: 'airline' | 'hotel'; _id: Types.ObjectId }))
+      .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')))
+      .slice((page - 1) * limit, page * limit);
+    const ids = items.map((item) => item._id).filter((id) => id instanceof Types.ObjectId);
+    const assignments = ids.length
+      ? await this.connection.collection('moderatorassignments').find({ $or: [{ airlineId: { $in: ids } }, { hotelId: { $in: ids } }] }).toArray()
+      : [];
+    const counts = new Map<string, number>();
+    for (const assignment of assignments) {
+      const providerId = String(assignment.airlineId ?? assignment.hotelId ?? '');
+      counts.set(providerId, (counts.get(providerId) ?? 0) + 1);
+    }
+    return {
+      items: items.map((item) => ({ ...item, isActive: item.isActive !== false, moderatorCount: counts.get(String(item._id)) ?? 0 })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async getReferenceCities(query: AdminReferenceQueryDto) {
+    const filter = query.search?.trim() ? { name: new RegExp(escapeRegex(query.search.trim()), 'i') } : {};
+    return this.connection.collection('cities').find(filter).sort({ name: 1 }).limit(500).toArray();
+  }
+
+  async getReferenceCountries(query: AdminReferenceQueryDto) {
+    const filter = query.search?.trim() ? { name: new RegExp(escapeRegex(query.search.trim()), 'i') } : {};
+    return this.connection.collection('countries').find(filter).sort({ name: 1 }).limit(300).toArray();
+  }
+
+  async getAuditLogs(query: AdminAuditQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const collection = this.connection.collection('auditlogs');
+    const [items, total] = await Promise.all([
+      collection.find().sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      collection.countDocuments(),
+    ]);
+    const actorIds = items.map((item) => item.actorId).filter((id) => id instanceof Types.ObjectId);
+    const actors = actorIds.length
+      ? await this.connection.collection('users').find({ _id: { $in: actorIds } }).project({ name: 1, email: 1 }).toArray()
+      : [];
+    const actorMap = new Map(actors.map((actor) => [String(actor._id), actor]));
+    return {
+      items: items.map((item) => ({ ...item, actor: actorMap.get(String(item.actorId)) ?? null })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async createHotel(adminId: string, data: CreateHotelDto) {
+    if (!Types.ObjectId.isValid(adminId)) throw new BadRequestException('Invalid admin ID');
+    const cityId = data.cityId.trim().toLowerCase();
+    const city = await this.connection.collection('cities').findOne({ cityId });
+    if (!city) throw new BadRequestException('Choose a city from the seeded city list');
+    const document = {
+      name: data.name.trim(), description: data.description.trim(), cityId, address: data.address.trim(),
+      starRating: data.starRating, checkInTime: data.checkInTime, checkOutTime: data.checkOutTime,
+      amenities: data.amenities ?? [], policies: { cancellationPolicy: '', smokingAllowed: false, petsAllowed: false, otherRules: [] },
+      isActive: true, createdAt: new Date(), updatedAt: new Date(),
+    };
+    const result = await this.connection.collection('hotels').insertOne(document);
+    await this.auditLogsService.log({ actorId: adminId, action: 'HOTEL_CREATED', targetType: 'Hotel', targetId: String(result.insertedId), details: { name: document.name, cityId } });
+    return { ...document, _id: result.insertedId };
   }
 
   async createModerator(
@@ -103,10 +220,11 @@ export class AdminService {
     ) {
       throw new BadRequestException('A moderator can only be assigned to one provider');
     }
-    const providerExists = data.role === UserRole.AIRLINE_MODERATOR
-      ? await this.airlineModel.exists({ _id: new Types.ObjectId(assignedId) })
-      : await this.hotelModel.exists({ _id: new Types.ObjectId(assignedId) });
-    if (!providerExists) throw new NotFoundException('Assigned provider not found');
+    const providerQuery = data.role === UserRole.AIRLINE_MODERATOR
+      ? await this.airlineModel.findById(assignedId).select('isActive').lean().exec()
+      : await this.hotelModel.findById(assignedId).select('isActive').lean().exec();
+    if (!providerQuery) throw new NotFoundException('Assigned provider not found');
+    if (providerQuery.isActive === false) throw new BadRequestException('Cannot assign a moderator to a deactivated provider');
     const hashedPassword = await bcrypt.hash(data.password, 12);
 
     const user = await this.usersService.create({
@@ -134,7 +252,11 @@ export class AdminService {
               hotelId: assignedId ? new Types.ObjectId(assignedId) : null,
             }),
       });
+      if (data.role === UserRole.HOTEL_MODERATOR) {
+        await this.hotelModel.updateOne({ _id: new Types.ObjectId(assignedId) }, { $set: { moderatorId: user._id } }).exec();
+      }
     } catch (error) {
+      await this.moderatorAssignmentModel.deleteMany({ moderatorId: user._id }).exec();
       await this.usersService.deleteById(user._id.toString());
       throw error;
     }
@@ -295,46 +417,40 @@ export class AdminService {
     }
 
     const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
+    const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
-    const types = query.type ? [query.type] : ['flight', 'hotel'];
-    const filter: Record<string, unknown> = {};
-
-    if (query.status) filter.status = query.status;
-    if (query.userId) filter.userId = new Types.ObjectId(query.userId);
-    if (query.from || query.to) {
-      filter.createdAt = {
-        ...(query.from ? { $gte: new Date(query.from) } : {}),
-        ...(query.to ? { $lte: new Date(query.to) } : {}),
-      };
-    }
-
-    const collections = types.map((type) => ({
-      type,
-      collection: this.connection.collection(`${type}bookings`),
+    const types: Array<'flight' | 'hotel'> = query.type ? [query.type] : ['flight', 'hotel'];
+    const rows = await Promise.all(types.map(async (type) => {
+      const filter: Record<string, unknown> = {};
+      if (query.status) filter.status = query.status.toLowerCase();
+      if (query.userId) filter[type === 'hotel' ? 'ownerId' : 'userId'] = new Types.ObjectId(query.userId);
+      if (query.from || query.to) {
+        const range: Record<string, Date> = {};
+        if (query.from) range.$gte = new Date(query.from);
+        if (query.to) {
+          const end = new Date(query.to);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) end.setUTCHours(23, 59, 59, 999);
+          range.$lte = end;
+        }
+        filter.createdAt = range;
+      }
+      const collection = this.connection.collection(`${type}bookings`);
+      const [total, items] = await Promise.all([
+        collection.countDocuments(filter),
+        collection.find(filter).sort({ createdAt: -1, _id: -1 }).limit(skip + limit).toArray(),
+      ]);
+      return { type, total, items };
     }));
-    const totals = await Promise.all(
-      collections.map(({ collection }) => collection.countDocuments(filter)),
-    );
-    const rows = await Promise.all(
-      collections.map(async ({ type, collection }) => ({
+    const total = rows.reduce((sum, row) => sum + row.total, 0);
+    const items: (Record<string, unknown> & { type: string })[] = rows.flatMap(({ type, items }) =>
+      items.map((item) => ({
+        ...item,
         type,
-        items: await collection
-          .find(filter)
-          .sort({ createdAt: -1, _id: -1 })
-          .limit(skip + limit)
-          .toArray(),
+        userId: item.userId ?? item.ownerId ?? null,
+        reference: item.bookingReference ?? item.reference ?? null,
+        total: item.totalPrice ?? item.quotedTotal ?? item.total ?? item.amount ?? 0,
       })),
-    );
-
-    const items: (Record<string, unknown> & { type: string })[] = rows
-      .flatMap(({ type, items }) =>
-        (items as unknown as Record<string, unknown>[]).map((item) => ({
-          ...item,
-          type,
-        })),
-      )
-      .sort((left, right) => {
+    ).sort((left, right) => {
         const toTimestamp = (value: unknown) => {
           if (value instanceof Date) return value.getTime();
           if (typeof value === 'string' || typeof value === 'number') {
@@ -349,9 +465,14 @@ export class AdminService {
           (right as Record<string, unknown>).createdAt,
         );
         return rightDate - leftDate;
-      })
-      .slice(skip, skip + limit);
-    const total = totals.reduce((sum, value) => sum + value, 0);
+      }).slice(skip, skip + limit);
+    const userIds = [...new Set(items.map((item) => String(item.userId ?? '')).filter(Types.ObjectId.isValid))]
+      .map((id) => new Types.ObjectId(id));
+    const users = userIds.length
+      ? await this.connection.collection('users').find({ _id: { $in: userIds } }).project({ name: 1, email: 1 }).toArray()
+      : [];
+    const userMap = new Map(users.map((user) => [String(user._id), user]));
+    for (const item of items) item.user = userMap.get(String(item.userId)) ?? null;
 
     return {
       items,
@@ -481,10 +602,10 @@ export class AdminService {
         status: 'confirmed',
         checkOut: { $gt: new Date() },
       })
-      .project({ userId: 1 })
+      .project({ ownerId: 1 })
       .toArray();
     return bookings
-      .map((booking) => String(booking.userId ?? ''))
+      .map((booking) => String(booking.ownerId ?? ''))
       .filter((userId) => Types.ObjectId.isValid(userId));
   }
 

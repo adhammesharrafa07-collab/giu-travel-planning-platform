@@ -16,7 +16,6 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
 import { AdminService } from './admin.service.js';
-import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { UserRole, UserStatus } from '../users/schemas/user.schema.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
@@ -26,7 +25,10 @@ import { AdminAccountsQueryDto } from './dto/admin-accounts-query.dto.js';
 import { CreateModeratorDto } from './dto/create-moderator.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ModerateContentDto } from './dto/moderate-content.dto.js';
-import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { AdminProvidersQueryDto } from './dto/admin-providers-query.dto.js';
+import { AdminAuditQueryDto } from './dto/admin-audit-query.dto.js';
+import { AdminReferenceQueryDto } from './dto/admin-reference-query.dto.js';
+import { CreateHotelDto } from '../hotels/dto/create-hotel.dto.js';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -41,10 +43,7 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
 export class AdminController {
-  constructor(
-    private readonly adminService: AdminService,
-    private readonly auditLogsService: AuditLogsService,
-  ) {}
+  constructor(private readonly adminService: AdminService) {}
 
   @Get('analytics')
   @ApiOperation({ summary: 'Get backend platform analytics (admin only)' })
@@ -63,6 +62,24 @@ export class AdminController {
     return this.adminService.getAccounts(query);
   }
 
+  @Get('providers')
+  @ApiOperation({ summary: 'Search and paginate airline and hotel providers (admin only)' })
+  getProviders(@Query() query: AdminProvidersQueryDto) {
+    return this.adminService.getProviders(query);
+  }
+
+  @Get('reference/cities')
+  @ApiOperation({ summary: 'List seeded cities for administrator forms' })
+  getReferenceCities(@Query() query: AdminReferenceQueryDto) {
+    return this.adminService.getReferenceCities(query);
+  }
+
+  @Get('reference/countries')
+  @ApiOperation({ summary: 'List seeded countries and currencies for administrator forms' })
+  getReferenceCountries(@Query() query: AdminReferenceQueryDto) {
+    return this.adminService.getReferenceCountries(query);
+  }
+
   @Get('bookings')
   @ApiOperation({ summary: 'List flight and hotel bookings (admin only)' })
   @ApiResponse({ status: 200, description: 'Bookings retrieved successfully' })
@@ -73,14 +90,10 @@ export class AdminController {
   @Get('audit-logs')
   @ApiOperation({ summary: 'Get all audit logs (admin only)' })
   @ApiResponse({ status: 200, description: 'Paginated audit logs retrieved successfully' })
-  @ApiResponse({
-    status: 200,
-    description: 'Audit logs retrieved successfully',
-  })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  getAuditLogs(@Query() pagination: PaginationDto) {
-    return this.auditLogsService.findAll(pagination);
+  getAuditLogs(@Query() query: AdminAuditQueryDto) {
+    return this.adminService.getAuditLogs(query);
   }
 
   @Post('moderators')
@@ -142,6 +155,16 @@ export class AdminController {
     }
 
     return this.adminService.createModerator(adminId, body);
+  }
+
+  @Post('hotels')
+  @ApiOperation({ summary: 'Create an initial hotel profile (admin only)' })
+  @ApiResponse({ status: 201, description: 'Hotel created successfully' })
+  @ApiResponse({ status: 400, description: 'Invalid hotel profile or unknown seeded city' })
+  createHotel(@Req() req: AuthenticatedRequest, @Body() body: CreateHotelDto) {
+    const adminId = req.user.sub ?? req.user.id;
+    if (!adminId) throw new BadRequestException('Admin ID is missing from the authenticated user');
+    return this.adminService.createHotel(adminId, body);
   }
 
   @Patch('accounts/:id/suspend')

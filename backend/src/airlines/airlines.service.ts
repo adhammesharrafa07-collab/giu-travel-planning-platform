@@ -66,6 +66,13 @@ export class AirlinesService {
     return airline;
   }
 
+  async assertProviderActive(id: string): Promise<void> {
+    const airline = await this.findById(id);
+    if (airline.isActive === false) {
+      throw new NotFoundException('Airline is not available for booking');
+    }
+  }
+
   async assertCanManageAirline(
     airlineId: string,
     userId: string,

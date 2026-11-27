@@ -1,6 +1,10 @@
 # GIU Travel Planning and Booking Platform
 
-NestJS backend for the Travel Planning and Booking Platform. The repository is currently organized as the Milestone 1 backend.
+NestJS backend and standalone Next.js frontend for the Travel Planning and Booking Platform. The frontend and backend have separate install/run workflows and exchange data through REST.
+
+## Frontend
+
+The independent Next.js app is under [frontend/](frontend/). Start it from that folder with `npm install`, `cp .env.example .env.local`, and `npm run dev`. Demo mode is the default; set `NEXT_PUBLIC_API_MODE=live` to connect to the backend at port 3001. The frontend API and ownership contract is in [frontend/docs/api/frontend-contract.md](frontend/docs/api/frontend-contract.md), including the admin endpoints Member 1 needs for live mode.
 
 ## Backend setup
 
