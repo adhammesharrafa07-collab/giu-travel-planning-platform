@@ -263,6 +263,7 @@ export class AuthService {
         status: user.status,
         phone: user.phone ?? null,
         preferredCurrency: user.preferredCurrency ?? 'USD',
+        mustChangePassword: user.mustChangePassword ?? false,
         assignedAirline: user.assignedAirline?.toString() ?? null,
         assignedHotel: user.assignedHotel?.toString() ?? null,
       },

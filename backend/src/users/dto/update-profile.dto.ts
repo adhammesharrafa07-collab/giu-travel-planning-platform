@@ -27,8 +27,8 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(30)
   @Matches(/^\+?[0-9 ()-]{7,30}$/)
-  @ApiProperty({ description: 'Phone number', required: false })
-  phone?: string;
+  @ApiProperty({ description: 'Phone number; send null to clear it', required: false, nullable: true })
+  phone?: string | null;
 
   @IsOptional()
   @IsString()

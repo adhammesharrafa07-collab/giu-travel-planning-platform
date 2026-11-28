@@ -88,3 +88,12 @@ How the output was used:
 Implemented all 26 mandatory API endpoints, including itinerary management, ordered days and dates, activities and images, daily budgets, intercity transport costs, currency conversion, public search, independent cloning, and contextual hotel and flight searches. Added controllers, services, DTOs, schemas, ownership validation, automated tests, Swagger documentation, and VS Code debugging configurations. Published the branch and opened PR #13 into develop for review.
 Verification:
 Production build and full TypeScript check passed; all 84 unit tests across 26 test files passed; all 13 real-MongoDB integration tests passed on the final rerun, including validation of all 26 Swagger operations, authentication, ownership, dates, budgeting, images, cloning, contextual searches, and concurrent updates; initial attempts encountered local connection errors before the successful rerun; lint completed with 11 existing warnings outside Member 8; earlier verification also passed all 13 integration tests through VS Code’s debugger, and live Swagger login, itinerary/day/budget creation, and currency conversion returned successful responses.
+Date: 2026-11-28
+Student: Menna mohamed
+Member: Member 2 – Accounts and sessions (frontend)
+Tool: OpenAI Codex
+Related requirements: ACC-01, ACC-04, ACC-05, ACC-06, ACC-07a, ACC-08, ACC-09, ACC-11, ACC-12, ACC-18, ACC-19
+Prompt Summary: Read the member 2 requirements in the supplied project description and frontend team work plan, then implement and complete the account journeys in the member 2 branch.
+How the output was used: Added registration and cookie-session login, role-aware landing and restricted-action return paths, the user profile and password forms, forced temporary-password change, session-expiry recovery, logout, and confirmed account deactivation. Added role-checked airline/hotel landing stubs and shared feedback components for private booking/itinerary access errors and deleted-user attribution. Connected the screens to the existing account endpoints, documented the API contract, and exposed the temporary-password flag in the current-user response.
+Verification: Not run in this task.
+================================================

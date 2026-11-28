@@ -1,4 +1,6 @@
 export type Account = { id?: string; _id?: string; name?: string; email?: string; role?: string; status?: string; createdAt?: string; mustChangePassword?: boolean };
+export type CurrentUser = { id?: string; name: string; email: string; role: string; status?: string; phone?: string | null; preferredCurrency?: string; mustChangePassword?: boolean; assignedAirline?: string | null; assignedHotel?: string | null };
+export type UserProfile = Pick<CurrentUser, 'id' | 'name' | 'email' | 'role' | 'status' | 'phone' | 'preferredCurrency' | 'assignedAirline' | 'assignedHotel'> & { createdAt?: string };
 export type Provider = { id?: string; _id?: string; type: 'airline' | 'hotel'; name: string; code?: string; city?: string; isActive?: boolean; moderatorCount?: number };
 export type Booking = { id?: string; _id?: string; type: 'flight'|'hotel'; reference?: string; userId?: string; userName?: string; userEmail?: string; createdAt?: string; total?: number; amount?: number; currency?: string; status?: string };
 export type Report = { id?: string; _id?: string; targetType?: string; targetId?: string; reason?: string; description?: string; status?: string; createdAt?: string; reporterName?: string };
@@ -39,6 +41,16 @@ let demoAudit: AuditEntry[] = [
   {id:'a-12',action:'MODERATOR_CREATED',actorName:'Platform Admin',targetType:'User',targetId:'u-1009',details:{email:'hany.mahmoud@example.com'},createdAt:'2026-11-25T11:10:00Z'}
 ];
 const demoNotifications: Notice[] = [{id:'n-30',type:'Report update',message:'A new community report is waiting for review.',read:false},{id:'n-29',type:'Provider status',message:'Sea Glass Resort was deactivated.',read:false}];
+type DemoAuthAccount = { user: UserProfile & { mustChangePassword?: boolean }; failedAttempts: number; lockedUntil?: number };
+const demoAuthAccounts: DemoAuthAccount[] = [
+  { user: { id: 'demo-admin', name: 'Mariam El-Sayed', email: 'admin@giu.edu.eg', role: 'admin', status: 'active', phone: '', preferredCurrency: 'EGP' }, failedAttempts: 0 },
+  { user: { id: 'u-1001', name: 'Mariam Hassan', email: 'mariam.hassan@example.com', role: 'tourist', status: 'active', phone: '', preferredCurrency: 'USD' }, failedAttempts: 0 },
+  { user: { id: 'u-1002', name: 'Omar Nabil', email: 'omar.nabil@example.com', role: 'airline_moderator', status: 'active', phone: '', preferredCurrency: 'EGP' }, failedAttempts: 0 },
+  { user: { id: 'u-1004', name: 'Youssef Adel', email: 'youssef.adel@example.com', role: 'hotel_moderator', status: 'active', phone: '', preferredCurrency: 'EGP' }, failedAttempts: 0 },
+  { user: { id: 'demo-suspended', name: 'Laila Samy', email: 'laila.samy@example.com', role: 'tourist', status: 'suspended', phone: '', preferredCurrency: 'EGP' }, failedAttempts: 0 },
+];
+let demoSessionId: string | null = null;
+const demoDeactivatedIds = new Set<string>();
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
@@ -47,9 +59,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const message = payload?.message;
-    throw new Error(Array.isArray(message) ? message.join(' · ') : message || `Request failed (${response.status}).`);
+    throw new ApiRequestError(Array.isArray(message) ? message.join(' · ') : message || `Request failed (${response.status}).`, response.status);
   }
   return payload as T;
+}
+export class ApiRequestError extends Error {
+  constructor(message: string, public readonly status: number) { super(message); this.name = 'ApiRequestError'; }
 }
 function list<T>(data: unknown): T[] { if (Array.isArray(data)) return data as T[]; if (data && typeof data === 'object') { const d=data as {items?:T[];data?:T[];notifications?:T[]}; return d.items ?? d.data ?? d.notifications ?? []; } return []; }
 function paginationOf(data: unknown, fallbackLimit = 10) { const value = data && typeof data === 'object' ? (data as {pagination?:Partial<PageResult<unknown>['pagination']>}).pagination : undefined; return {page:value?.page ?? 1,limit:value?.limit ?? fallbackLimit,total:value?.total ?? 0,totalPages:value?.totalPages ?? 0}; }
@@ -62,6 +77,66 @@ function normalizeNotice(notice: Notice & Record<string, unknown>): Notice { ret
 const delay = () => new Promise((resolve) => window.setTimeout(resolve, 140));
 
 export const api = {
+  async registerAccount(input: { name: string; email: string; password: string; acceptedTerms: true }) {
+    if (!demoMode) return request<UserProfile>('/auth/register', { method: 'POST', body: JSON.stringify(input) });
+    await delay();
+    const email = input.email.trim().toLowerCase();
+    if (demoAuthAccounts.some(({ user }) => user.email.toLowerCase() === email)) throw new Error('Email is already registered');
+    const user: UserProfile = { id: `demo-${Date.now()}`, name: input.name.trim(), email, role: 'tourist', status: 'active', phone: '', preferredCurrency: 'USD' };
+    demoAuthAccounts.push({ user, failedAttempts: 0 });
+    return user;
+  },
+  async loginAccount(emailInput: string, password: string) {
+    if (!demoMode) return request<{ user: CurrentUser }>('/auth/login', { method: 'POST', body: JSON.stringify({ email: emailInput, password }) });
+    await delay();
+    const email = emailInput.trim().toLowerCase();
+    const account = demoAuthAccounts.find(({ user }) => user.email.toLowerCase() === email);
+    if (account?.user.status === 'suspended') throw new Error('Your account has been suspended. Please contact the administrator.');
+    if (account?.user.status === 'deactivated' || (account && demoDeactivatedIds.has(account.user.id ?? ''))) throw new Error('This account is no longer active.');
+    if (account?.lockedUntil && account.lockedUntil > Date.now()) throw new Error('Too many failed login attempts. Try again in 15 minutes.');
+    if (!account || !password.trim() || password === 'wrong-demo-password') {
+      if (account && ++account.failedAttempts >= 5) { account.failedAttempts = 0; account.lockedUntil = Date.now() + 15 * 60 * 1000; throw new Error('Too many failed login attempts. Try again in 15 minutes.'); }
+      throw new Error('Invalid email or password');
+    }
+    account.failedAttempts = 0; account.lockedUntil = undefined; demoSessionId = account.user.id ?? null;
+    return { user: { ...account.user } };
+  },
+  async logoutAccount() {
+    if (!demoMode) return request<{ message: string }>('/auth/logout', { method: 'POST' });
+    await delay(); demoSessionId = null; return { message: 'Logged out successfully.' };
+  },
+  async currentUser(): Promise<CurrentUser> {
+    if (!demoMode) { const payload = await request<{ user?: CurrentUser } & CurrentUser>('/auth/me'); return payload.user ?? payload; }
+    await delay();
+    const account = demoAuthAccounts.find(({ user }) => user.id === demoSessionId);
+    if (!account || demoDeactivatedIds.has(account.user.id ?? '')) throw new Error('Authentication required. Your session may have expired.');
+    return { ...account.user };
+  },
+  async myProfile(): Promise<UserProfile> {
+    if (!demoMode) return request<UserProfile>('/users/me');
+    const user = await api.currentUser(); return user;
+  },
+  async updateMyProfile(input: { name: string; phone: string; preferredCurrency: string }): Promise<UserProfile> {
+    if (!demoMode) return request<UserProfile>('/users/me', { method: 'PATCH', body: JSON.stringify({ ...input, phone: input.phone.trim() || null }) });
+    await delay(); const account = demoAuthAccounts.find(({ user }) => user.id === demoSessionId);
+    if (!account) throw new Error('Authentication required. Your session may have expired.');
+    Object.assign(account.user, input); return { ...account.user };
+  },
+  async changeMyPassword(currentPassword: string, newPassword: string) {
+    if (!demoMode) return request<{ message: string }>('/auth/change-password', { method: 'PATCH', body: JSON.stringify({ currentPassword, newPassword }) });
+    await delay(); const account = demoAuthAccounts.find(({ user }) => user.id === demoSessionId);
+    if (!account) throw new Error('Authentication required. Your session may have expired.');
+    if (!currentPassword.trim()) throw new Error('Current password is incorrect');
+    account.user.mustChangePassword = false; demoSessionId = null;
+    return { message: 'Password changed successfully. Please log in again.' };
+  },
+  async deactivateMyAccount() {
+    if (!demoMode) return request<{ message: string }>('/users/me', { method: 'DELETE', body: JSON.stringify({ confirm: true }) });
+    await delay(); const account = demoAuthAccounts.find(({ user }) => user.id === demoSessionId);
+    if (!account) throw new Error('Authentication required. Your session may have expired.');
+    demoDeactivatedIds.add(account.user.id ?? ''); account.user.status = 'deactivated'; demoSessionId = null;
+    return { message: 'Account deactivated successfully.' };
+  },
   async adminSnapshot(): Promise<Snapshot> {
     if (demoMode) { await delay(); const reportCounts=Object.fromEntries(['pending','under_review','resolved','dismissed'].map((s)=>[s,demoReports.filter((r)=>r.status===s).length])); return {items:demoAccounts,pagination:{page:1,limit:10,total:demoAccounts.length,totalPages:Math.ceil(demoAccounts.length/10)},accounts:demoAccounts,accountTotal:demoAccounts.length,activeAccountTotal:demoAccounts.filter((a)=>a.status==='active').length,accountPages:Math.ceil(demoAccounts.length/10),providers:demoProviders,providerTotal:demoProviders.length,activeProviderTotal:demoProviders.filter((p)=>p.isActive!==false).length,bookings:demoBookings,bookingTotal:demoBookings.length,reports:demoReports,reportTotal:demoReports.length,reportCounts,openReportTotal:reportCounts.pending+reportCounts.under_review,audit:demoAudit,auditTotal:demoAudit.length,notifications:demoNotifications,unreadNotifications:demoNotifications.filter((n)=>!n.read).length,currentUser:{name:'Mariam El-Sayed',email:'admin@giu.edu.eg'}}; }
     const authResult = await request<{user?:{id?:string;name?:string;email?:string;role?:string};id?:string;name?:string;email?:string;role?:string}>('/auth/me');

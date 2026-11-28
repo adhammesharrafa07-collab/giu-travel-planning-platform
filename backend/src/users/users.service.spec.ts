@@ -44,6 +44,22 @@ describe('UsersService', () => {
     expect(service).toBeDefined();
   });
 
+  it('clears an optional profile phone when null is submitted', async () => {
+    const user = {
+      phone: '+201001234567',
+      name: 'Test User',
+      email: 'user@example.com',
+      save: vi.fn().mockResolvedValue(undefined),
+      toObject: () => ({ name: user.name, email: user.email, phone: user.phone }),
+    };
+    userModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(user) });
+
+    await service.updateProfile('507f1f77bcf86cd799439011', { phone: null });
+
+    expect(user.phone).toBeNull();
+    expect(user.save).toHaveBeenCalledOnce();
+  });
+
   it('deactivates accounts only when there are no future confirmed bookings', async () => {
     const id = '507f1f77bcf86cd799439011';
     const user = { _id: new Types.ObjectId(id), status: 'deactivated' };
