@@ -67,7 +67,7 @@ export class UsersService {
   async updateProfile(id: string, updates: {
     name?: string;
     email?: string;
-    phone?: string;
+    phone?: string | null;
     preferredCurrency?: string;
   }) {
     const user = await this.userModel.findById(id).exec();
@@ -94,7 +94,7 @@ export class UsersService {
       user.name = updates.name.trim();
     }
 
-    if (updates.phone !== undefined) user.phone = updates.phone.trim();
+    if (updates.phone !== undefined) user.phone = updates.phone?.trim() || null;
     if (updates.preferredCurrency !== undefined) {
       user.preferredCurrency = updates.preferredCurrency.toUpperCase();
     }

@@ -58,6 +58,14 @@ describe('AuthService', () => {
     expect(service).toBeDefined();
   });
 
+  it('returns the temporary-password flag from the current-user endpoint', async () => {
+    usersService.findById.mockResolvedValue(createUser({ mustChangePassword: true }));
+
+    await expect(service.getMe(userId)).resolves.toMatchObject({
+      user: { id: userId, mustChangePassword: true },
+    });
+  });
+
   it('registers with a recorded terms acceptance and omits the password', async () => {
     const user = createUser();
     usersService.findByEmail.mockResolvedValue(null);

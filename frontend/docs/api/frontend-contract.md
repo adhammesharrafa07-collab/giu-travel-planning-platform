@@ -49,6 +49,24 @@
 }
 ```
 
+## Member 2 account endpoints
+
+| UI | Endpoint | Contract |
+| --- | --- | --- |
+| Registration | `POST /auth/register` | `{ name, email, password, acceptedTerms: true }`; creates a tourist account and returns no credentials. Email verification is optional. |
+| Login | `POST /auth/login` | `{ email, password }`; returns `{ user }` and sets secure httpOnly access/refresh cookies. Five failed attempts trigger the backend's 15-minute lock. |
+| Session | `GET /auth/me` | Cookie-authenticated current user and role, including `mustChangePassword`. Enforce 30-minute inactivity expiry on the server. |
+| Logout | `POST /auth/logout` | Revokes the active session and clears both cookies. |
+| Profile | `GET /users/me`, `PATCH /users/me` | Current user's profile; editable fields are `name`, `phone`, and `preferredCurrency`. Send `phone: null` to clear the optional phone number. Supported currencies: EGP, AED, GBP, USD, EUR, JPY, SAR. |
+| Password | `PATCH /auth/change-password` | `{ currentPassword, newPassword }`; new password is 8-72 characters with a letter and a number. The backend clears the cookies after a successful change. |
+| Deactivation | `DELETE /users/me` | `{ confirm: true }`; the backend blocks accounts with upcoming confirmed bookings and revokes active sessions. |
+
+Use `/login?returnTo=<internal-path>` when a guest begins a restricted action. After sign-in, return to that destination; reject external or protocol-relative paths. `loginHref()` builds a safe login URL and `safeReturnTo()` validates a destination. Admin sign-in lands at `/admin`, airline moderators at `/airline`, hotel moderators at `/hotel`, and travelers at `/account`. The provider routes currently verify the session and assignment role and serve as landing stubs for Member 5's dashboard integration.
+
+When a private booking or itinerary request fails, render `PrivateResourceFeedback` from `src/components/private-resource-feedback.tsx` with the thrown API error, resource type, and intended return path. It preserves backend 403/404 ownership messages and offers a sign-in return path for 401s. Render `AuthorAttribution` from `src/components/author-attribution.tsx` for comment/review authors; it displays the backend's `Deleted user` attribution consistently after account deactivation.
+
+The demo account screen uses only in-memory fixtures and resets on refresh. Demo sign-in accepts any non-empty password for the preview admin, traveler, and moderator accounts listed on the sign-in screen. The demo adapter does not retain entered passwords. Live mode never stores credentials or tokens in browser-readable storage.
+
 ## Ownership and handoff
 
 Member 1 owns the shared shell, navigation, common visual/feedback patterns, API contract, admin workspace, typed examples, and demo adapter. Feature owners should keep routes, components, types, and fixtures inside their feature area and consume the shared session/API/error conventions. See [typed examples and usage notes](admin-examples.md).
