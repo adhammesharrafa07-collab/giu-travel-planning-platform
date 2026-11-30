@@ -639,6 +639,11 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
               new Date(b.departureTime).getTime();
             break;
 
+          case FlightSortBy.DURATION:
+            comparison = (new Date(a.arrivalTime).getTime() - new Date(a.departureTime).getTime())
+              - (new Date(b.arrivalTime).getTime() - new Date(b.departureTime).getTime());
+            break;
+
           case FlightSortBy.ARRIVAL:
             comparison =
               new Date(a.arrivalTime).getTime() -
