@@ -30,7 +30,7 @@ export function flightFixtures(date: string): Flight[] {
     })));
 }
 
-const bookings = new Map<string, { owner: string; booking: Booking; refund?: Refund }>();
+const bookings = new Map<string, { owner: string; booking: Booking; refund?: Refund; noticeRead?: boolean }>();
 
 async function traveler() {
   const user = await api.currentUser();
@@ -86,6 +86,11 @@ export const mockBookings = {
     }] : []) };
   },
   async accept(id: string) { (await entry(id)).booking.policiesAcceptedAt = new Date().toISOString(); },
+  async confirmationNotice(id: string) {
+    const record = await entry(id);
+    return { _id: id, message: 'Your sample flight booking is confirmed.', isRead: !!record.noticeRead };
+  },
+  async acknowledge(id: string) { (await entry(id)).noticeRead = true; },
   async pay(id: string) {
     const { booking } = await entry(id);
     if (booking.status !== 'held' || !booking.policiesAcceptedAt) throw new Error('An active hold and policy acceptance are required.');

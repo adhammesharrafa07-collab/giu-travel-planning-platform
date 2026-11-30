@@ -53,6 +53,7 @@ export function BookingScreen({ id }: { id: string }) {
   const [payment, setPayment] = useState<Payment>();
   const [intent, setIntent] = useState<Intent>();
   const [refund, setRefund] = useState<Refund>();
+  const [confirmation, setConfirmation] = useState<{ _id: string; message: string; isRead: boolean }>();
   const [quote, setQuote] = useState<Quote>();
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -73,6 +74,7 @@ export function BookingScreen({ id }: { id: string }) {
   const refresh = useCallback(async () => {
     const current = await flightsApi.booking(id);
     setBooking(current);
+    if (current.status === 'confirmed') setConfirmation(await flightsApi.confirmationNotice(id));
     if (current.paymentId && !demoMode) {
       setPayment(await flightsApi.payment(current.paymentId));
     }
@@ -145,7 +147,14 @@ export function BookingScreen({ id }: { id: string }) {
       <section className="flight-card flight-stack">
         <div className="flight-actions"><span className="flight-status">{booking.status === 'held' ? (held ? 'Pending payment' : 'Hold expired') : label(booking.status)}</span>
           {booking.bookingReference && <strong>Reference {booking.bookingReference}</strong>}</div>
-        {booking.status === 'confirmed' && <p role="status">{demoMode ? 'Sample booking confirmed.' : 'Your booking confirmation is available in your in-app notifications.'}</p>}
+        {booking.status === 'confirmed' && confirmation && <div className="flight-actions">
+          <p role="status">{confirmation.message}</p>
+          {confirmation.isRead ? <span>Notification acknowledged</span> :
+            <button className="flight-button secondary" disabled={busy} onClick={() => void run(async () => {
+              await flightsApi.acknowledge(confirmation._id);
+              setConfirmation({ ...confirmation, isRead: true });
+            })}>Acknowledge notification</button>}
+        </div>}
         {booking.legs.map((leg, index) => <div className="flight-stack" key={index}>
           <h2>{index === 0 ? 'Outbound' : 'Return'}</h2>
           {leg.flightId ? <FlightRoute flight={leg.flightId} /> : <p>Flight details unavailable.</p>}

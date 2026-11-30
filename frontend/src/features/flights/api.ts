@@ -81,6 +81,19 @@ export const flightsApi = {
   cancel: (id: string, expectedRefundAmount: number) => demoMode
     ? mockBookings.cancel(id, expectedRefundAmount)
     : json<Refund | { cancelled: true; refundAmount: 0; currency: string } | null>(`${bookingPath(id)}/cancel-confirmed`, { confirm: true, expectedRefundAmount }),
+  async confirmationNotice(id: string) {
+    if (demoMode) return mockBookings.confirmationNotice(id);
+    type Notice = { _id: string; message: string; isRead: boolean; type: string; meta?: { bookingId?: string } };
+    for (let page = 1; ; page++) {
+      const result = await json<{ notifications: Notice[]; pagination: Pagination }>(`/notifications?page=${page}&limit=100`);
+      const notice = result.notifications.find((item) => item.type === 'booking_confirmed' && item.meta?.bookingId === id);
+      if (notice || page >= result.pagination.totalPages) return notice;
+    }
+  },
+  async acknowledge(id: string) {
+    if (demoMode) return mockBookings.acknowledge(id);
+    await request(`/notifications/${encodeURIComponent(id)}/read`, undefined, 'PATCH');
+  },
   async refund(id: string) {
     if (demoMode) return mockBookings.refund(id);
     for (let page = 1; ; page++) {
