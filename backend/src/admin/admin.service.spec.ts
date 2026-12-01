@@ -15,8 +15,18 @@ describe('AdminService moderator provider assignment', () => {
       }),
       deleteById: vi.fn(),
     };
-    const assignments = { create: vi.fn().mockResolvedValue({}) };
+    const assignments = { create: vi.fn().mockResolvedValue({}), deleteMany: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({}) }) };
     const auditLogs = { log: vi.fn().mockResolvedValue(undefined) };
+    const providerQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue({ _id: hotelId, isActive: true }),
+    };
+    const airlineModel = { findById: vi.fn() };
+    const hotelModel = {
+      findById: vi.fn().mockReturnValue(providerQuery),
+      updateOne: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) }),
+    };
     const service = new AdminService(
       users as never,
       auditLogs as never,
@@ -24,8 +34,8 @@ describe('AdminService moderator provider assignment', () => {
       {} as never,
       assignments as never,
       {} as never,
-      { exists: vi.fn().mockResolvedValue({ _id: hotelId }) } as never,
-      { exists: vi.fn().mockResolvedValue({ _id: hotelId }) } as never,
+      airlineModel as never,
+      hotelModel as never,
     );
 
     await service.createModerator(adminId, {

@@ -57,10 +57,7 @@ export class ReviewsService {
     }
 
     try {
-      const comment = dto.comment.trim();
-      if (!comment) {
-        throw new BadRequestException('Review comment cannot be blank');
-      }
+      const comment = dto.comment?.trim() ?? '';
       return await new this.reviewModel({
         bookingId: new Types.ObjectId(bookingId),
         hotelId: new Types.ObjectId(eligibility.hotelId),
@@ -93,9 +90,6 @@ export class ReviewsService {
     }
     if (dto.comment !== undefined) {
       const comment = dto.comment.trim();
-      if (!comment) {
-        throw new BadRequestException('Review comment cannot be blank');
-      }
       review.comment = comment;
     }
 

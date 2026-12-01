@@ -16,6 +16,7 @@ function date(value?: string) { return value ? new Date(value).toLocaleDateStrin
 function fullDate(value?: string) { return value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'; }
 function idOf(row: { id?: string; _id?: string }) { return row.id ?? row._id ?? ''; }
 function temporaryPassword() { const bytes = crypto.getRandomValues(new Uint8Array(8)); return `GIU-${Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0')).join('')}!26`; }
+function isAdminSessionError(error: unknown) { const message = error instanceof Error ? error.message : String(error ?? ''); return /unauthorized|\b401\b|authentication required|session expired|administrator access is required/i.test(message); }
 
 export default function AdminPage() {
   const [section, setSection] = useState<Section>('overview');
@@ -84,7 +85,7 @@ export default function AdminPage() {
       setReportsTotal(result.reportTotal); setOpenReportsTotal(result.openReportTotal); setReportStatusCounts(result.reportCounts); setReportPageCount(Math.max(1, Math.ceil(result.reportTotal / 10)));
       setAuditTotal(result.auditTotal); setAuditPageCount(Math.max(1, Math.ceil(result.auditTotal / 10)));
       setCurrentUser(result.currentUser ?? { name: 'Platform admin', email: 'admin@giu.edu.eg' });
-    } catch (e) { const message = e instanceof Error ? e.message : 'Could not load the admin workspace.'; setError(message); setNeedsLogin(/unauthorized|401|authentication required|session expired|administrator access is required/i.test(message)); }
+    } catch (e) { const message = e instanceof Error ? e.message : 'Could not load the admin workspace.'; setError(message); setNeedsLogin(isAdminSessionError(e)); }
     finally { setLoading(false); }
   }, []);
 
@@ -94,31 +95,31 @@ export default function AdminPage() {
   useEffect(() => {
     if (demoMode || section !== 'accounts') return;
     let current = true;
-    void api.listAccounts({page:accountPage,search:query,role:roleFilter==='all'?undefined:roleFilter,status:statusFilter==='all'?undefined:statusFilter,from:accountFrom,to:accountTo}).then((result)=>{if(current){setAccounts(result.items);setAccountsTotal(result.pagination.total);setAccountsPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current)setError(e instanceof Error?e.message:'Could not load accounts.');});
+    void api.listAccounts({page:accountPage,search:query,role:roleFilter==='all'?undefined:roleFilter,status:statusFilter==='all'?undefined:statusFilter,from:accountFrom,to:accountTo}).then((result)=>{if(current){setAccounts(result.items);setAccountsTotal(result.pagination.total);setAccountsPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current){setError(e instanceof Error?e.message:'Could not load accounts.');if(isAdminSessionError(e))setNeedsLogin(true);}});
     return ()=>{current=false;};
   },[section,accountPage,query,roleFilter,statusFilter,accountFrom,accountTo]);
   useEffect(() => {
     if (demoMode || section !== 'providers') return;
     let current=true;
-    void api.listProviders({page:providersPage,search:providerQuery,status:providerStatus==='all'?undefined:providerStatus}).then((result)=>{if(current){setProviders(result.items);setProvidersTotal(result.pagination.total);setProvidersPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current)setError(e instanceof Error?e.message:'Could not load providers.');});
+    void api.listProviders({page:providersPage,search:providerQuery,status:providerStatus==='all'?undefined:providerStatus}).then((result)=>{if(current){setProviders(result.items);setProvidersTotal(result.pagination.total);setProvidersPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current){setError(e instanceof Error?e.message:'Could not load providers.');if(isAdminSessionError(e))setNeedsLogin(true);}});
     return ()=>{current=false;};
   },[section,providersPage,providerQuery,providerStatus]);
   useEffect(() => {
     if (demoMode || section !== 'bookings') return;
     let current=true;
-    void api.listBookings({page:bookingPage,type:bookingType==='all'?undefined:bookingType,status:bookingStatus==='all'?undefined:bookingStatus,from:bookingFrom,to:bookingTo}).then((result)=>{if(current){setBookings(result.items);setBookingsTotal(result.pagination.total);setBookingPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current)setError(e instanceof Error?e.message:'Could not load bookings.');});
+    void api.listBookings({page:bookingPage,type:bookingType==='all'?undefined:bookingType,status:bookingStatus==='all'?undefined:bookingStatus,from:bookingFrom,to:bookingTo}).then((result)=>{if(current){setBookings(result.items);setBookingsTotal(result.pagination.total);setBookingPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current){setError(e instanceof Error?e.message:'Could not load bookings.');if(isAdminSessionError(e))setNeedsLogin(true);}});
     return ()=>{current=false;};
   },[section,bookingPage,bookingType,bookingStatus,bookingFrom,bookingTo]);
   useEffect(() => {
     if (demoMode || section !== 'reports') return;
     let current=true;
-    void api.listReports({page:reportPage,status:reportFilter==='all'?undefined:reportFilter}).then((result)=>{if(current){setReports(result.items);setReportsTotal(result.pagination.total);setReportPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current)setError(e instanceof Error?e.message:'Could not load reports.');});
+    void api.listReports({page:reportPage,status:reportFilter==='all'?undefined:reportFilter}).then((result)=>{if(current){setReports(result.items);setReportsTotal(result.pagination.total);setReportPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current){setError(e instanceof Error?e.message:'Could not load reports.');if(isAdminSessionError(e))setNeedsLogin(true);}});
     return ()=>{current=false;};
   },[section,reportPage,reportFilter]);
   useEffect(() => {
     if (demoMode || section !== 'audit') return;
     let current=true;
-    void api.listAudit({page:auditPage}).then((result)=>{if(current){setAudit(result.items);setAuditTotal(result.pagination.total);setAuditPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current)setError(e instanceof Error?e.message:'Could not load audit log.');});
+    void api.listAudit({page:auditPage}).then((result)=>{if(current){setAudit(result.items);setAuditTotal(result.pagination.total);setAuditPageCount(Math.max(1,result.pagination.totalPages));}}).catch((e)=>{if(current){setError(e instanceof Error?e.message:'Could not load audit log.');if(isAdminSessionError(e))setNeedsLogin(true);}});
     return ()=>{current=false;};
   },[section,auditPage]);
 
@@ -154,10 +155,11 @@ export default function AdminPage() {
   async function runAction(label: string, run: () => Promise<void>) {
     setActionBusy(true);
     try { await run(); await refresh(); setAccountPage(1); setBookingPage(1); setReportPage(1); setAuditPage(1); setToast(label); }
-    catch (e) { setToast(e instanceof Error ? e.message : 'Action could not be completed.'); }
+    catch (e) { const message = e instanceof Error ? e.message : 'Action could not be completed.'; setToast(message); if (isAdminSessionError(e)) { setNeedsLogin(true); setError('Your administrator session expired. Sign in again to continue.'); } }
     finally { setPendingAction(null); setActionBusy(false); }
   }
-  async function markRead(id: string) { const selected=notices.find((n)=>idOf(n)===id); await api.markNotificationRead(id); setNotices((all) => all.map((n) => idOf(n) === id ? { ...n, read: true } : n)); if(selected&&!selected.read)setUnreadNotifications((count)=>Math.max(0,count-1)); }
+  async function markRead(id: string) { const selected=notices.find((n)=>idOf(n)===id); try { await api.markNotificationRead(id); setNotices((all) => all.map((n) => idOf(n) === id ? { ...n, read: true } : n)); if(selected&&!selected.read)setUnreadNotifications((count)=>Math.max(0,count-1)); } catch (e) { setToast(e instanceof Error ? e.message : 'Could not mark the notification as read.'); if (isAdminSessionError(e)) { setNeedsLogin(true); setError('Your administrator session expired. Sign in again to continue.'); } } }
+  async function markAllRead() { try { await api.markAllNotificationsRead(); setNotices((all) => all.map((n) => ({ ...n, read: true }))); setUnreadNotifications(0); } catch (e) { setToast(e instanceof Error ? e.message : 'Could not mark notifications as read.'); if (isAdminSessionError(e)) { setNeedsLogin(true); setError('Your administrator session expired. Sign in again to continue.'); } } }
   async function logout() { if (demoMode) { setToast('Demo mode does not use signed-in sessions.'); return; } try { await api.logout(); setCurrentUser(null); setNeedsLogin(true); setToast('Signed out.'); } catch (e) { setToast(e instanceof Error ? e.message : 'Could not sign out.'); } }
 
   return <div className="app-frame">
@@ -171,7 +173,7 @@ export default function AdminPage() {
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{nav.find((item) => item.id === section)?.label}</b></div><div className="top-actions"><span className={`mode-pill ${demoMode ? 'demo' : 'live'}`}><i />{demoMode ? 'Demo data' : 'Live API'}</span><button className="icon-button notification-button" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`} onClick={() => setNoticeOpen(!noticeOpen)}>♧{unreadNotifications > 0 && <span className="notification-count">{unreadNotifications > 9 ? '9+' : unreadNotifications}</span>}</button><span className="top-divider"/><span className="top-date">GIU · Admin</span></div>
-        {noticeOpen && <div className="notice-popover"><div className="popover-head"><b>Notifications <span className="unread-inline">{unreadNotifications} unread</span></b><button onClick={() => void api.markAllNotificationsRead().then(() => {setNotices((all) => all.map((n) => ({ ...n, read: true })));setUnreadNotifications(0);})}>Mark all read</button></div>{notices.length ? notices.slice(0, 6).map((n) => <button className={`notice-row ${n.read ? 'read' : ''}`} key={idOf(n)} onClick={() => void markRead(idOf(n))}><span className="notice-dot"/><span><b>{n.title ?? n.type ?? 'Platform update'}</b><small>{n.message ?? 'You have a new platform notification.'}</small></span></button>) : <p className="empty-inline">You’re all caught up.</p>}</div>}
+        {noticeOpen && <div className="notice-popover"><div className="popover-head"><b>Notifications <span className="unread-inline">{unreadNotifications} unread</span></b><button onClick={() => void markAllRead()}>Mark all read</button></div>{notices.length ? notices.slice(0, 6).map((n) => <button className={`notice-row ${n.read ? 'read' : ''}`} key={idOf(n)} onClick={() => void markRead(idOf(n))}><span className="notice-dot"/><span><b>{n.title ?? n.type ?? 'Platform update'}</b><small>{n.message ?? 'You have a new platform notification.'}</small></span></button>) : <p className="empty-inline">You’re all caught up.</p>}</div>}
       </header>
       <div className="content-wrap">
         {needsLogin ? <AdminSignIn email={loginEmail} setEmail={setLoginEmail} password={loginPassword} setPassword={setLoginPassword} busy={loginBusy} onSubmit={async (e) => { e.preventDefault(); setLoginBusy(true); setError(''); try { await api.login(loginEmail, loginPassword); setNeedsLogin(false); setLoginPassword(''); await refresh(); } catch (err) { setError(err instanceof Error ? err.message : 'Sign in failed.'); } finally { setLoginBusy(false); } }} error={error} /> : error && <div className="alert alert-error"><span>!</span><div><b>Workspace could not load</b><p>{error}</p><button onClick={() => void refresh()}>Try again</button></div></div>}
@@ -207,7 +209,7 @@ export default function AdminPage() {
       </div>
     </main>
     {toast && <div className="toast"><span>✓</span>{toast}<button aria-label="Dismiss" onClick={() => setToast('')}>×</button></div>}
-    {modal && <CreateModal mode={modal} onClose={() => setModal(null)} onCreated={(message) => { setModal(null); setToast(message); void refresh(); }} />}
+    {modal && <CreateModal mode={modal} onClose={() => setModal(null)} onSessionExpired={() => { setModal(null); setNeedsLogin(true); setError('Your administrator session expired. Sign in again to continue.'); }} onCreated={(message) => { setModal(null); setToast(message); void refresh(); }} />}
     {pendingAction && <ConfirmationDialog label={pendingAction.label} busy={actionBusy} onCancel={() => setPendingAction(null)} onConfirm={() => void pendingAction.run()} />}
   </div>;
 }
@@ -228,7 +230,7 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow: string;
 function roleLabel(role = '') { return ({ tourist: 'Traveler', airline_moderator: 'Airline moderator', hotel_moderator: 'Hotel moderator', admin: 'Administrator' } as Record<string,string>)[role] ?? role; }
 function humanize(value = '') { return value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase()); }
 
-function CreateModal({ mode, onClose, onCreated }: { mode: 'provider' | 'moderator'; onClose: () => void; onCreated: (message: string) => void }) {
+function CreateModal({ mode, onClose, onSessionExpired, onCreated }: { mode: 'provider' | 'moderator'; onClose: () => void; onSessionExpired: () => void; onCreated: (message: string) => void }) {
   const [type, setType] = useState<'airline' | 'hotel'>('airline');
   const [name, setName] = useState(''); const [code, setCode] = useState(''); const [logo, setLogo] = useState('');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [providerId, setProviderId] = useState('');
@@ -242,11 +244,11 @@ function CreateModal({ mode, onClose, onCreated }: { mode: 'provider' | 'moderat
     let current = true;
     if (mode === 'provider' && type === 'hotel') {
       setLoadingChoices(true);
-      void api.listCities().then((result) => { if (current) { setCities(result); if (!cityId && result[0]) setCityId(result[0].cityId); } }).catch((e) => { if (current) setError(e instanceof Error ? e.message : 'Could not load seeded cities.'); }).finally(() => { if (current) setLoadingChoices(false); });
+      void api.listCities().then((result) => { if (current) { setCities(result); if (!cityId && result[0]) setCityId(result[0].cityId); } }).catch((e) => { if (current) { if (isAdminSessionError(e)) onSessionExpired(); else setError(e instanceof Error ? e.message : 'Could not load seeded cities.'); } }).finally(() => { if (current) setLoadingChoices(false); });
     }
     if (mode === 'moderator') {
       setProviderId(''); setLoadingChoices(true);
-      void api.listProviderChoices(type).then((result) => { if (current) { setProviderChoices(result); if (result[0]) setProviderId(idOf(result[0])); } }).catch((e) => { if (current) setError(e instanceof Error ? e.message : 'Could not load active providers.'); }).finally(() => { if (current) setLoadingChoices(false); });
+      void api.listProviderChoices(type).then((result) => { if (current) { setProviderChoices(result); if (result[0]) setProviderId(idOf(result[0])); } }).catch((e) => { if (current) { if (isAdminSessionError(e)) onSessionExpired(); else setError(e instanceof Error ? e.message : 'Could not load active providers.'); } }).finally(() => { if (current) setLoadingChoices(false); });
     }
     return () => { current = false; };
   }, [mode, type]);
@@ -263,7 +265,7 @@ function CreateModal({ mode, onClose, onCreated }: { mode: 'provider' | 'moderat
         await api.createModerator({ name, email, password: temp, role: type === 'airline' ? 'airline_moderator' : 'hotel_moderator', ...(type === 'airline' ? { assignedAirline: providerId } : { assignedHotel: providerId }) });
         onCreated(`Moderator created · temporary password: ${temp}`);
       }
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not save. Check the fields and try again.'); }
+    } catch (err) { if (isAdminSessionError(err)) onSessionExpired(); else setError(err instanceof Error ? err.message : 'Could not save. Check the fields and try again.'); }
     finally { setBusy(false); }
   }
   return <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="form-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="form-modal-head"><div><span className="eyebrow">ADMIN ACTION</span><h2 id="modal-title">{title}</h2><p>{mode === 'moderator' ? 'Assign one moderator to exactly one active provider.' : 'Add a provider to the GIU travel network.'}</p></div><button className="close-button" onClick={onClose} aria-label="Close">×</button></div>

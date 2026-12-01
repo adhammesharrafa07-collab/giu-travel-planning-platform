@@ -1,12 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  IsOptional,
   IsInt,
-  IsNotEmpty,
   IsString,
   Length,
   Max,
   Min,
-  Matches,
 } from 'class-validator';
 
 export class CreateReviewDto {
@@ -16,10 +15,9 @@ export class CreateReviewDto {
   @Max(5)
   rating: number;
 
-  @ApiProperty({ example: 'Excellent stay and very helpful staff.' })
+  @ApiProperty({ required: false, maxLength: 1000, example: 'Excellent stay and very helpful staff.' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  @Length(1, 2000)
-  @Matches(/\S/, { message: 'comment must contain non-whitespace characters' })
-  comment: string;
+  @Length(0, 1000)
+  comment?: string;
 }
