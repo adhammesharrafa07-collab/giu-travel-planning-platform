@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Model, Types } from 'mongoose';
 
 import type {
@@ -113,14 +109,13 @@ describe('ReviewsService', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('rejects comments that are blank after trimming', async () => {
-    await expect(
-      service.create(
-        bookingId,
-        { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
-        { rating: 5, comment: '   ' },
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+  it('allows a rating without written review text', async () => {
+    const review = await service.create(
+      bookingId,
+      { sub: userId, email: 'user@example.com', role: 'tourist', sid: 'test-session' } as any,
+      { rating: 5 },
+    );
+    expect((review as unknown as { comment: string }).comment).toBe('');
   });
 
   it('rejects an already reviewed booking', async () => {
