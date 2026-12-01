@@ -21,3 +21,7 @@ Open http://localhost:3000. Demo mode is enabled by default so the UI can be bui
 - Typed API adapter with cookie-based live calls and local demo fixtures. Supporting admin endpoints are implemented under `backend/`; demo mode remains independent of the API.
 
 All backend authorization, validation, booking/payment state, and data persistence remain authoritative. Demo mutations only last until refresh.
+
+## Traveler flights
+
+Start at `/flights`. See the [traveler flights handoff](docs/api/traveler-flights.md) for demo sign-in, live Stripe setup, and the booking API sequence.

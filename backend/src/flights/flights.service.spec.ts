@@ -8,6 +8,7 @@ import { UsersService } from '../users/users.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
 import { FlightsService } from './flights.service.js';
+import { FlightSortBy } from './dto/search-flights.dto.js';
 
 const AIRLINE_ID = '507f1f77bcf86cd799439011';
 const ORIGIN_ID = '507f1f77bcf86cd799439012';
@@ -52,7 +53,7 @@ describe('FlightsService', () => {
       exists: vi.fn().mockResolvedValue(null),
     };
     flightBookingModel = { find: vi.fn(), findOne: vi.fn(), exists: vi.fn() };
-    airlinesService = { findById: vi.fn() };
+    airlinesService = { findById: vi.fn(), assertProviderActive: vi.fn().mockResolvedValue(undefined) };
     airportsService = { findById: vi.fn() };
     usersService = { findById: vi.fn() };
     auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
@@ -121,6 +122,11 @@ describe('FlightsService', () => {
   });
 
   it('reserves seats with one conditional atomic update', async () => {
+    const providerQuery = query({ airlineId: AIRLINE_ID });
+    providerQuery.select = vi.fn().mockReturnValue(providerQuery);
+    providerQuery.session = vi.fn().mockReturnValue(providerQuery);
+    providerQuery.lean = vi.fn().mockReturnValue(providerQuery);
+    flightModel.findById.mockReturnValue(providerQuery);
     const updated = { cabins: [{ class: 'economy', availableSeats: 3 }] };
     flightModel.findOneAndUpdate.mockReturnValue(query(updated));
 
@@ -140,6 +146,11 @@ describe('FlightsService', () => {
   });
 
   it('does not oversell the last seats under concurrent reservations', async () => {
+    const providerQuery = query({ airlineId: AIRLINE_ID });
+    providerQuery.select = vi.fn().mockReturnValue(providerQuery);
+    providerQuery.session = vi.fn().mockReturnValue(providerQuery);
+    providerQuery.lean = vi.fn().mockReturnValue(providerQuery);
+    flightModel.findById.mockReturnValue(providerQuery);
     let availableSeats = 7;
     flightModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => {
       const requested = -update.$inc['cabins.$.availableSeats'];
@@ -193,6 +204,28 @@ describe('FlightsService', () => {
     expect(result.outbound.data).toHaveLength(1);
     expect((result.outbound.data[0].originAirportId as unknown as { timeZone: string }).timeZone).toBe('Africa/Cairo');
     expect(result.outbound.pagination.total).toBe(1);
+  });
+
+  it('sorts by elapsed flight duration before paginating', async () => {
+    const departure = Date.now() + 86_400_000;
+    const makeFlight = (start: number, duration: number) => {
+      const flight = {
+        departureTime: new Date(departure + start),
+        arrivalTime: new Date(departure + start + duration),
+        cabins: [{ class: 'economy', availableSeats: 2, price: 250 }],
+      };
+      return { ...flight, toObject: () => flight };
+    };
+    const long = makeFlight(0, 7_200_000);
+    const short = makeFlight(5_400_000, 3_600_000);
+    flightModel.find.mockReturnValue(query([long, short]));
+
+    const result = await service.search({
+      sortBy: FlightSortBy.DURATION, page: 1, limit: 1,
+    } as any);
+
+    expect(result.outbound.data.map((flight) => flight.departureTime)).toEqual([short.departureTime]);
+    expect(result.outbound.pagination.totalPages).toBe(2);
   });
 
   it('notifies affected bookings and logs when a flight is updated', async () => {

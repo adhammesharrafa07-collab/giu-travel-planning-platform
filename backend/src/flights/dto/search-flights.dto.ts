@@ -17,6 +17,7 @@ export enum FlightSortBy {
   PRICE = 'price',
   DEPARTURE = 'departureTime',
   ARRIVAL = 'arrivalTime',
+  DURATION = 'duration',
 }
 
 export enum SortOrder {
