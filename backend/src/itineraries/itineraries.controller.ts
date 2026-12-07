@@ -69,7 +69,7 @@ export class RejectNullFieldsPipe implements PipeTransform {
   transform(value: unknown) {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       for (const [key, entry] of Object.entries(value))
-        if (entry === null && !['attractionId', 'time', 'bookingUrl'].includes(key))
+        if (entry === null && !['attractionId', 'time', 'bookingUrl', 'cost'].includes(key))
           throw new BadRequestException(`${key} cannot be null`);
     }
     return value;

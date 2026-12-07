@@ -14,6 +14,7 @@ export default function FlightsLayout({ children }: { children: React.ReactNode 
       <nav aria-label="Flight navigation">
         <Link href="/flights">Flight search</Link>
         <Link href="/flights/bookings">My flights</Link>
+        <Link href="/itineraries/explore">Itineraries</Link>
         <Link href="/account">Account</Link><Link href="/login">Sign in</Link>
       </nav>
     </header>

@@ -15,6 +15,8 @@ import {
   IsMongoId,
   IsNotEmpty,
   IsNumber,
+  IsObject,
+  ValidateNested,
   IsOptional,
   IsString,
   IsUrl,
@@ -72,7 +74,23 @@ export class ReorderDaysDto {
   @IsMongoId({ each: true })
   dayIds: string[];
 }
+export class ActivityCostDto {
+  @ApiProperty({ minimum: 0 })
+  @IsNumber({ maxDecimalPlaces: 6 })
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER / 1_000_000)
+  amount: number;
+  @ApiProperty({ example: 'EGP' })
+  @Matches(/^[A-Z]{3}$/)
+  currency: string;
+}
 export class CreateActivityDto {
+  @ApiPropertyOptional({ type: ActivityCostDto, nullable: true })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ActivityCostDto)
+  cost?: ActivityCostDto | null;
   @ApiProperty({ example: 'Visit the Egyptian Museum' })
   @IsString()
   @IsNotEmpty()
@@ -131,6 +149,12 @@ export class CreateTransportDto extends OmitType(CreateBudgetDto, [
   @ApiProperty({ description: 'Earlier day in a different city' })
   @IsMongoId()
   fromDayId: string;
+  @ApiPropertyOptional({ example: 'Train', maxLength: 50 })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/)
+  @MaxLength(50)
+  mode?: string;
   @ApiProperty({ description: 'Later day in a different city' })
   @IsMongoId()
   toDayId: string;
@@ -175,12 +199,19 @@ export class ItineraryListQueryDto {
   @IsString()
   cityId?: string;
   @ApiPropertyOptional({
-    enum: ['createdAt', 'startDate', 'title'],
+    enum: ['createdAt', 'updatedAt', 'startDate', 'title'],
     default: 'createdAt',
   })
   @IsOptional()
-  @IsEnum({ createdAt: 'createdAt', startDate: 'startDate', title: 'title' })
+  @IsEnum({ createdAt: 'createdAt', updatedAt: 'updatedAt', startDate: 'startDate', title: 'title' })
   sortBy = 'createdAt';
+  @ApiPropertyOptional({ type: Number, minimum: 1, maximum: 60 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  duration?: number;
   @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' })
   @IsOptional()
   @IsEnum({ asc: 'asc', desc: 'desc' })

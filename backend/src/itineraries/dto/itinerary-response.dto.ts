@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BudgetCategory, Visibility } from '../schemas/itinerary.schema.js';
 
 export class ActivityImageResponseDto {
@@ -16,6 +16,7 @@ export class ActivityResponseDto {
   images: ActivityImageResponseDto[];
 }
 export class BudgetEntryResponseDto {
+  @ApiPropertyOptional({ type: String, nullable: true }) activityId?: string | null;
   @ApiProperty() _id: string;
   @ApiProperty({ enum: BudgetCategory }) category: BudgetCategory;
   @ApiProperty() description: string;
@@ -35,6 +36,7 @@ export class DayResponseDto {
   budgets: BudgetEntryResponseDto[];
 }
 export class TransportResponseDto {
+  @ApiPropertyOptional({ type: String, nullable: true }) mode?: string | null;
   @ApiProperty() _id: string;
   @ApiProperty() fromDayId: string;
   @ApiProperty() toDayId: string;
@@ -49,6 +51,8 @@ export class CityGroupResponseDto {
   @ApiProperty({ format: 'date' }) checkOut: string;
 }
 export class ItineraryResponseDto {
+  @ApiPropertyOptional({ type: String, nullable: true }) authorName?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) originalAuthorName?: string | null;
   @ApiProperty() _id: string;
   @ApiProperty() ownerId: string;
   @ApiProperty() title: string;
