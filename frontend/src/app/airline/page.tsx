@@ -1,5 +1,5 @@
-import { ProviderRoleLanding } from '@/components/provider-role-landing';
+import { ProviderDashboard } from "@/components/member5/provider-dashboard";
 
 export default function AirlineWorkspacePage() {
-  return <ProviderRoleLanding expectedRole="airline_moderator" />;
+  return <ProviderDashboard role="airline_moderator" />;
 }

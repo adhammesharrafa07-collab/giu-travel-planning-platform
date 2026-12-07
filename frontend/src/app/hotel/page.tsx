@@ -1,5 +1,5 @@
-import { ProviderRoleLanding } from '@/components/provider-role-landing';
+import { ProviderDashboard } from "@/components/member5/provider-dashboard";
 
 export default function HotelWorkspacePage() {
-  return <ProviderRoleLanding expectedRole="hotel_moderator" />;
+  return <ProviderDashboard role="hotel_moderator" />;
 }

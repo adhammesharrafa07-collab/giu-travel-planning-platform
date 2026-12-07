@@ -1,5 +1,15 @@
 AI usage log
 
+================================================
+Date: 2026-12-07
+Workstream: Frontend Member 5 – Airline and Hotel Moderator Dashboards
+Tool: OpenAI Codex
+Related requirements: FLT-01, FLT-03–06, FLT-08–09, FLT-29, HTL-01, HTL-03–10, HTL-22, GEN-06, GEN-08, GEN-12
+Prompt: Read the attached frontend work plan and project description, distinguish their requirements from the user's request, then complete Member 5's assigned airline and hotel moderator dashboards on branch codex/member-6-hotel-bookings.
+How the output was used: Replaced the provider landing pages with role-checked dashboards for assigned airline and hotel moderators. Added airline profile and logo management, flight scheduling and edits in each airport's local time zone, cabin inventory with booked/held seat counts, baggage and cancellation policies, passenger manifests and CSV export; hotel profile and photo management, seeded city/country selection, room create/edit/deactivation, date-range availability, room calendar, cancellation policies and reservation management. Added assigned-provider, paginated flight and hotel room list endpoints and guest identities to hotel moderator reservation results because those dashboard reads were missing the fields needed by the frontend. Added frontend contract documentation and demo fixtures.
+Verification: Frontend production build passed; backend production build passed; all 127 backend tests across 34 test files passed; git diff --check passed. No live API or image upload was performed.
+================================================
+
 Date: 2026-11-20  
 Student: Adham Mesharrafa  
 Member:Member 1 – Account Management, Authentication, Uploads, and Reference Data  

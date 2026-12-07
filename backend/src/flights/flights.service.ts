@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -39,6 +38,8 @@ import {
 } from '../flight-bookings/schemas/flight-booking.schema.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { UserRole } from '../users/schemas/user.schema.js';
 function getLocalCalendarDate(date: Date, timeZone: string): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -57,9 +58,7 @@ function getLocalCalendarDate(date: Date, timeZone: string): string {
 
     return `${values.year}-${values.month}-${values.day}`;
   } catch {
-    throw new BadRequestException(
-      `Invalid airport timezone: ${timeZone}`,
-    );
+    throw new BadRequestException(`Invalid airport timezone: ${timeZone}`);
   }
 }
 
@@ -94,39 +93,106 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async markDepartedFlights() {
-    await this.flightModel.updateMany(
-      { status: FlightStatus.SCHEDULED, departureTime: { $lte: new Date() } },
-      { $set: { status: FlightStatus.DEPARTED } },
-    ).exec();
+    await this.flightModel
+      .updateMany(
+        { status: FlightStatus.SCHEDULED, departureTime: { $lte: new Date() } },
+        { $set: { status: FlightStatus.DEPARTED } },
+      )
+      .exec();
   }
 
-  async reserveSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
-    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+  async listForAssignedAirline(
+    airlineId: string,
+    actorId: string,
+    pagination: PaginationDto,
+  ) {
+    if (!Types.ObjectId.isValid(airlineId))
+      throw new NotFoundException('Airline not found');
+    const user = await this.usersService.findById(actorId);
+    if (
+      !user ||
+      user.role !== UserRole.AIRLINE_MODERATOR ||
+      String(user.assignedAirline ?? '') !== airlineId
+    )
+      throw new ForbiddenException(
+        'You can only view flights for your assigned airline',
+      );
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    const filter = { airlineId: new Types.ObjectId(airlineId) };
+    const [items, total] = await Promise.all([
+      this.flightModel
+        .find(filter)
+        .sort({ departureTime: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('originAirportId')
+        .populate('destinationAirportId')
+        .lean()
+        .exec(),
+      this.flightModel.countDocuments(filter).exec(),
+    ]);
+    return {
+      items,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async reserveSeats(
+    flightId: string,
+    cabinClass: string,
+    seatCount: number,
+    session?: ClientSession,
+  ) {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Number.isInteger(seatCount) ||
+      seatCount < 1
+    ) {
       throw new BadRequestException('Invalid flight or seat count');
     }
 
-    const flightForProvider = await this.flightModel.findById(flightId).select('airlineId').session(session ?? null).lean().exec();
-    if (!flightForProvider) throw new BadRequestException('Flight is unavailable or does not have enough seats');
-    await this.airlinesService.assertProviderActive(String(flightForProvider.airlineId));
+    const flightForProvider = await this.flightModel
+      .findById(flightId)
+      .select('airlineId')
+      .session(session ?? null)
+      .lean()
+      .exec();
+    if (!flightForProvider)
+      throw new BadRequestException(
+        'Flight is unavailable or does not have enough seats',
+      );
+    await this.airlinesService.assertProviderActive(
+      String(flightForProvider.airlineId),
+    );
 
-    const flight = await this.flightModel.findOneAndUpdate(
-      {
-        _id: new Types.ObjectId(flightId),
-        status: FlightStatus.SCHEDULED,
-        departureTime: { $gt: new Date() },
-        cabins: { $elemMatch: { class: cabinClass, availableSeats: { $gte: seatCount } } },
-      },
-      {
-        $inc: {
-          'cabins.$.availableSeats': -seatCount,
-          'cabins.$.heldSeats': seatCount,
+    const flight = await this.flightModel
+      .findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(flightId),
+          status: FlightStatus.SCHEDULED,
+          departureTime: { $gt: new Date() },
+          cabins: {
+            $elemMatch: {
+              class: cabinClass,
+              availableSeats: { $gte: seatCount },
+            },
+          },
         },
-      },
-      { returnDocument: 'after', session },
-    ).exec();
+        {
+          $inc: {
+            'cabins.$.availableSeats': -seatCount,
+            'cabins.$.heldSeats': seatCount,
+          },
+        },
+        { returnDocument: 'after', session },
+      )
+      .exec();
 
     if (!flight) {
-      throw new BadRequestException('Flight is unavailable or does not have enough seats');
+      throw new BadRequestException(
+        'Flight is unavailable or does not have enough seats',
+      );
     }
 
     const cabin = flight.cabins.find((item) => item.class === cabinClass);
@@ -136,80 +202,131 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     return { flight, cabin };
   }
 
-  async releaseHeldSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
-    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+  async releaseHeldSeats(
+    flightId: string,
+    cabinClass: string,
+    seatCount: number,
+    session?: ClientSession,
+  ) {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Number.isInteger(seatCount) ||
+      seatCount < 1
+    ) {
       return;
     }
 
-    await this.flightModel.updateOne(
-      {
-        _id: new Types.ObjectId(flightId),
-        cabins: { $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } } },
-      },
-      {
-        $inc: {
-          'cabins.$.availableSeats': seatCount,
-          'cabins.$.heldSeats': -seatCount,
+    await this.flightModel
+      .updateOne(
+        {
+          _id: new Types.ObjectId(flightId),
+          cabins: {
+            $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } },
+          },
         },
-      },
-      { session },
-    ).exec();
+        {
+          $inc: {
+            'cabins.$.availableSeats': seatCount,
+            'cabins.$.heldSeats': -seatCount,
+          },
+        },
+        { session },
+      )
+      .exec();
   }
 
-  async confirmHeldSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
-    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) {
+  async confirmHeldSeats(
+    flightId: string,
+    cabinClass: string,
+    seatCount: number,
+    session?: ClientSession,
+  ) {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Number.isInteger(seatCount) ||
+      seatCount < 1
+    ) {
       throw new BadRequestException('Invalid flight or seat count');
     }
 
-    const result = await this.flightModel.updateOne(
-      {
-        _id: new Types.ObjectId(flightId),
-        cabins: { $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } } },
-      },
-      { $inc: { 'cabins.$.heldSeats': -seatCount } },
-      { session },
-    ).exec();
+    const result = await this.flightModel
+      .updateOne(
+        {
+          _id: new Types.ObjectId(flightId),
+          cabins: {
+            $elemMatch: { class: cabinClass, heldSeats: { $gte: seatCount } },
+          },
+        },
+        { $inc: { 'cabins.$.heldSeats': -seatCount } },
+        { session },
+      )
+      .exec();
 
     if (!result.modifiedCount) {
       throw new BadRequestException('The held seats are no longer available');
     }
   }
 
-  async releaseConfirmedSeats(flightId: string, cabinClass: string, seatCount: number, session?: ClientSession) {
-    if (!Types.ObjectId.isValid(flightId) || !Number.isInteger(seatCount) || seatCount < 1) return;
-    await this.flightModel.updateOne(
-      {
-        _id: new Types.ObjectId(flightId),
-        status: FlightStatus.SCHEDULED,
-        departureTime: { $gt: new Date() },
-        cabins: { $elemMatch: { class: cabinClass } },
-      },
-      { $inc: { 'cabins.$.availableSeats': seatCount } },
-      { session },
-    ).exec();
+  async releaseConfirmedSeats(
+    flightId: string,
+    cabinClass: string,
+    seatCount: number,
+    session?: ClientSession,
+  ) {
+    if (
+      !Types.ObjectId.isValid(flightId) ||
+      !Number.isInteger(seatCount) ||
+      seatCount < 1
+    )
+      return;
+    await this.flightModel
+      .updateOne(
+        {
+          _id: new Types.ObjectId(flightId),
+          status: FlightStatus.SCHEDULED,
+          departureTime: { $gt: new Date() },
+          cabins: { $elemMatch: { class: cabinClass } },
+        },
+        { $inc: { 'cabins.$.availableSeats': seatCount } },
+        { session },
+      )
+      .exec();
   }
 
   async cancelConfirmedBookingAndReleaseSeats(bookingId: string) {
-    return this.flightBookingModel.db.transaction(async session => {
-      const booking = await this.flightBookingModel.findOneAndUpdate(
-        { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.CONFIRMED },
-        { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
-        { session, returnDocument: 'after' },
-      ).exec();
+    return this.flightBookingModel.db.transaction(async (session) => {
+      const booking = await this.flightBookingModel
+        .findOneAndUpdate(
+          {
+            _id: new Types.ObjectId(bookingId),
+            status: FlightBookingStatus.CONFIRMED,
+          },
+          {
+            $set: {
+              status: FlightBookingStatus.CANCELLED,
+              cancelledAt: new Date(),
+            },
+          },
+          { session, returnDocument: 'after' },
+        )
+        .exec();
       if (!booking) return false;
       for (const leg of booking.legs) {
-        await this.releaseConfirmedSeats(String(leg.flightId), leg.cabinClass, leg.seatCount, session);
+        await this.releaseConfirmedSeats(
+          String(leg.flightId),
+          leg.cabinClass,
+          leg.seatCount,
+          session,
+        );
       }
-      await this.flightBookingModel.db.collection('flightseatreservations')
+      await this.flightBookingModel.db
+        .collection('flightseatreservations')
         .deleteMany({ bookingId: booking._id }, { session });
       return true;
     });
   }
 
-  async create(
-    dto: CreateFlightDto,
-    actorId: string,
-  ): Promise<FlightDocument> {
+  async create(dto: CreateFlightDto, actorId: string): Promise<FlightDocument> {
     if (!Types.ObjectId.isValid(actorId)) {
       throw new ForbiddenException('Invalid user');
     }
@@ -231,11 +348,11 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
 
     const airline = await this.airlinesService.findById(dto.airlineId);
     if (airline.isActive === false)
-      throw new BadRequestException('Flights cannot be added to a deactivated airline');
+      throw new BadRequestException(
+        'Flights cannot be added to a deactivated airline',
+      );
 
-    const origin = await this.airportsService.findById(
-      dto.originAirportId,
-    );
+    const origin = await this.airportsService.findById(dto.originAirportId);
 
     const destination = await this.airportsService.findById(
       dto.destinationAirportId,
@@ -269,7 +386,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       departureLocalDate,
     });
     if (duplicate)
-      throw new ConflictException('That flight number is already used by this airline on the departure date');
+      throw new ConflictException(
+        'That flight number is already used by this airline on the departure date',
+      );
 
     for (const cabin of dto.cabins) {
       if (cabin.capacity <= 0 || cabin.price < 0) {
@@ -282,35 +401,38 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     const classes = dto.cabins.map((cabin) => cabin.class);
 
     if (new Set(classes).size !== classes.length) {
-      throw new BadRequestException(
-        'Each cabin class can only be added once',
-      );
+      throw new BadRequestException('Each cabin class can only be added once');
     }
 
     let createdFlight: FlightDocument;
     try {
-      createdFlight = await this.flightModel.create(Object.assign({}, dto, {
-      flightNumber,
-      departureLocalDate,
-      airlineId: new Types.ObjectId(dto.airlineId),
-      originAirportId: new Types.ObjectId(
-        dto.originAirportId,
-      ),
-      destinationAirportId: new Types.ObjectId(
-        dto.destinationAirportId,
-      ),
-      departureTime: departure,
-      arrivalTime: arrival,
-      cabins: dto.cabins.map((cabin) =>
-        Object.assign({}, cabin, {
-          availableSeats: cabin.capacity,
-          heldSeats: 0,
+      createdFlight = await this.flightModel.create(
+        Object.assign({}, dto, {
+          flightNumber,
+          departureLocalDate,
+          airlineId: new Types.ObjectId(dto.airlineId),
+          originAirportId: new Types.ObjectId(dto.originAirportId),
+          destinationAirportId: new Types.ObjectId(dto.destinationAirportId),
+          departureTime: departure,
+          arrivalTime: arrival,
+          cabins: dto.cabins.map((cabin) =>
+            Object.assign({}, cabin, {
+              availableSeats: cabin.capacity,
+              heldSeats: 0,
+            }),
+          ),
         }),
-      ),
-      }));
+      );
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000)
-        throw new ConflictException('That flight number is already used by this airline on the departure date');
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 11000
+      )
+        throw new ConflictException(
+          'That flight number is already used by this airline on the departure date',
+        );
       throw error;
     }
     await this.auditLogsService.log({
@@ -347,13 +469,12 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     actorId: string,
   ): Promise<FlightDocument> {
     if (!Object.keys(dto).length) {
-      throw new BadRequestException('At least one flight field must be provided');
+      throw new BadRequestException(
+        'At least one flight field must be provided',
+      );
     }
 
-    if (
-      !Types.ObjectId.isValid(id) ||
-      !Types.ObjectId.isValid(actorId)
-    ) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(actorId)) {
       throw new NotFoundException('Flight not found');
     }
 
@@ -369,8 +490,13 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Flight not found');
     }
 
-    if (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date()) {
-      throw new BadRequestException('Only future Scheduled flights can be edited');
+    if (
+      flight.status !== FlightStatus.SCHEDULED ||
+      flight.departureTime <= new Date()
+    ) {
+      throw new BadRequestException(
+        'Only future Scheduled flights can be edited',
+      );
     }
 
     // Verify that the moderator owns this flight's airline.
@@ -394,18 +520,20 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
 
     // Validate the resulting route.
     const origin = await this.airportsService.findById(originId);
-    const destination = await this.airportsService.findById(
-      destinationId,
-    );
+    const destination = await this.airportsService.findById(destinationId);
 
     if (
       (dto.originAirportId || dto.destinationAirportId) &&
-      await this.flightBookingModel.exists({
+      (await this.flightBookingModel.exists({
         'legs.flightId': flight._id,
-        status: { $in: [FlightBookingStatus.HELD, FlightBookingStatus.CONFIRMED] },
-      })
+        status: {
+          $in: [FlightBookingStatus.HELD, FlightBookingStatus.CONFIRMED],
+        },
+      }))
     ) {
-      throw new ConflictException('Airports cannot change after the flight has a booking or active hold');
+      throw new ConflictException(
+        'Airports cannot change after the flight has a booking or active hold',
+      );
     }
 
     if (String(origin._id) === String(destination._id)) {
@@ -433,28 +561,34 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       );
     }
     if (departure <= new Date())
-      throw new BadRequestException('A flight departure must remain in the future');
+      throw new BadRequestException(
+        'A flight departure must remain in the future',
+      );
 
     const departureLocalDate = getLocalCalendarDate(departure, origin.timeZone);
-    if (dto.departureTime || dto.originAirportId || !flight.departureLocalDate) {
+    if (
+      dto.departureTime ||
+      dto.originAirportId ||
+      !flight.departureLocalDate
+    ) {
       if (flight.flightNumber) {
-      const duplicate = await this.flightModel.exists({
-        _id: { $ne: flight._id },
-        airlineId: flight.airlineId,
-        flightNumber: flight.flightNumber,
-        departureLocalDate,
-      });
-      if (duplicate)
-        throw new ConflictException('That flight number is already used by this airline on the departure date');
+        const duplicate = await this.flightModel.exists({
+          _id: { $ne: flight._id },
+          airlineId: flight.airlineId,
+          flightNumber: flight.flightNumber,
+          departureLocalDate,
+        });
+        if (duplicate)
+          throw new ConflictException(
+            'That flight number is already used by this airline on the departure date',
+          );
       }
       flight.departureLocalDate = departureLocalDate;
     }
 
     // Apply only the supplied changes.
     if (dto.originAirportId) {
-      flight.originAirportId = new Types.ObjectId(
-        dto.originAirportId,
-      );
+      flight.originAirportId = new Types.ObjectId(dto.originAirportId);
     }
 
     if (dto.destinationAirportId) {
@@ -532,7 +666,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     const children = dto.children ?? 0;
     const infants = dto.infants ?? 0;
     if (infants > adults)
-      throw new BadRequestException('Each infant must be accompanied by an adult');
+      throw new BadRequestException(
+        'Each infant must be accompanied by an adult',
+      );
     const passengerCount = adults + children;
 
     const searchLeg = async (
@@ -550,8 +686,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (destinationAirportId) {
-        filter.destinationAirportId =
-          new Types.ObjectId(destinationAirportId);
+        filter.destinationAirportId = new Types.ObjectId(destinationAirportId);
       }
 
       const flights = await this.flightModel
@@ -599,17 +734,11 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
               return false;
             }
 
-            if (
-              dto.minPrice !== undefined &&
-              cabin.price < dto.minPrice
-            ) {
+            if (dto.minPrice !== undefined && cabin.price < dto.minPrice) {
               return false;
             }
 
-            if (
-              dto.maxPrice !== undefined &&
-              cabin.price > dto.maxPrice
-            ) {
+            if (dto.maxPrice !== undefined && cabin.price > dto.maxPrice) {
               return false;
             }
 
@@ -640,8 +769,11 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
             break;
 
           case FlightSortBy.DURATION:
-            comparison = (new Date(a.arrivalTime).getTime() - new Date(a.departureTime).getTime())
-              - (new Date(b.arrivalTime).getTime() - new Date(b.departureTime).getTime());
+            comparison =
+              new Date(a.arrivalTime).getTime() -
+              new Date(a.departureTime).getTime() -
+              (new Date(b.arrivalTime).getTime() -
+                new Date(b.departureTime).getTime());
             break;
 
           case FlightSortBy.ARRIVAL:
@@ -709,13 +841,12 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     actorId: string,
   ): Promise<FlightDocument> {
     if (!Object.keys(dto).length) {
-      throw new BadRequestException('At least one cabin field must be provided');
+      throw new BadRequestException(
+        'At least one cabin field must be provided',
+      );
     }
 
-    if (
-      !Types.ObjectId.isValid(flightId) ||
-      !Types.ObjectId.isValid(actorId)
-    ) {
+    if (!Types.ObjectId.isValid(flightId) || !Types.ObjectId.isValid(actorId)) {
       throw new NotFoundException('Flight not found');
     }
 
@@ -740,7 +871,10 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date()) {
+    if (
+      flight.status !== FlightStatus.SCHEDULED ||
+      flight.departureTime <= new Date()
+    ) {
       throw new BadRequestException(
         'Only future Scheduled flights can be edited',
       );
@@ -786,7 +920,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     actorId: string,
   ): Promise<FlightDocument> {
     if (!Object.keys(dto).length) {
-      throw new BadRequestException('At least one cabin field must be provided');
+      throw new BadRequestException(
+        'At least one cabin field must be provided',
+      );
     }
 
     if (
@@ -818,7 +954,10 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date()) {
+    if (
+      flight.status !== FlightStatus.SCHEDULED ||
+      flight.departureTime <= new Date()
+    ) {
       throw new BadRequestException(
         'Only future Scheduled flights can be edited',
       );
@@ -834,9 +973,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
 
     if (
       dto.class &&
-      flight.cabins.some(
-        (item) => item !== cabin && item.class === dto.class,
-      )
+      flight.cabins.some((item) => item !== cabin && item.class === dto.class)
     ) {
       throw new BadRequestException(
         'This cabin class already exists for this flight',
@@ -847,15 +984,16 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     const newPrice = dto.price ?? cabin.price;
 
     if (dto.currency !== undefined && dto.currency.toUpperCase() !== 'USD') {
-      throw new BadRequestException('All prices must use the platform currency (USD)');
+      throw new BadRequestException(
+        'All prices must use the platform currency (USD)',
+      );
     }
     if (newCapacity <= 0 || newPrice < 0) {
       throw new BadRequestException('Invalid cabin capacity or price');
     }
 
     // Preserve sold and held seats when capacity changes.
-    const soldSeats =
-      cabin.capacity - cabin.availableSeats - cabin.heldSeats;
+    const soldSeats = cabin.capacity - cabin.availableSeats - cabin.heldSeats;
 
     if (newCapacity < soldSeats + cabin.heldSeats) {
       throw new BadRequestException(
@@ -864,8 +1002,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     }
 
     cabin.capacity = newCapacity;
-    cabin.availableSeats =
-      newCapacity - soldSeats - cabin.heldSeats;
+    cabin.availableSeats = newCapacity - soldSeats - cabin.heldSeats;
     cabin.price = newPrice;
 
     if (dto.class !== undefined) {
@@ -896,15 +1033,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     return updatedFlight;
   }
 
-  async cancel(
-    id: string,
-    actorId: string,
-  ): Promise<FlightDocument> {
+  async cancel(id: string, actorId: string): Promise<FlightDocument> {
     // Validate IDs.
-    if (
-      !Types.ObjectId.isValid(id) ||
-      !Types.ObjectId.isValid(actorId)
-    ) {
+    if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(actorId)) {
       throw new NotFoundException('Flight not found');
     }
 
@@ -934,8 +1065,14 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
 
     // Prevent cancelling an already cancelled flight.
     const alreadyCancelled = flight.status === FlightStatus.CANCELLED;
-    if (!alreadyCancelled && (flight.status !== FlightStatus.SCHEDULED || flight.departureTime <= new Date())) {
-      throw new BadRequestException('Only future Scheduled flights can be cancelled');
+    if (
+      !alreadyCancelled &&
+      (flight.status !== FlightStatus.SCHEDULED ||
+        flight.departureTime <= new Date())
+    ) {
+      throw new BadRequestException(
+        'Only future Scheduled flights can be cancelled',
+      );
     }
 
     if (!alreadyCancelled) {
@@ -955,101 +1092,104 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     return flight;
   }
 
-async getBookingsForFlight(
-  flightId: string,
-  actorId: string,
-) {
-  if (
-    !Types.ObjectId.isValid(flightId) ||
-    !Types.ObjectId.isValid(actorId)
-  ) {
-    throw new NotFoundException('Flight not found');
+  async getBookingsForFlight(flightId: string, actorId: string) {
+    if (!Types.ObjectId.isValid(flightId) || !Types.ObjectId.isValid(actorId)) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    const flight = await this.flightModel.findById(flightId).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only view bookings for your assigned airline',
+      );
+    }
+
+    return this.flightBookingModel
+      .find({
+        'legs.flightId': new Types.ObjectId(flightId),
+        status: {
+          $in: [FlightBookingStatus.CONFIRMED, FlightBookingStatus.CANCELLED],
+        },
+      })
+      .sort({ createdAt: -1 })
+      .exec();
   }
 
-  const user = await this.usersService.findById(actorId);
+  async exportPassengersCsv(flightId: string, actorId: string) {
+    if (!Types.ObjectId.isValid(flightId) || !Types.ObjectId.isValid(actorId)) {
+      throw new NotFoundException('Flight not found');
+    }
 
-  if (!user) {
-    throw new ForbiddenException('User not found');
+    const user = await this.usersService.findById(actorId);
+
+    if (!user) {
+      throw new ForbiddenException('User not found');
+    }
+
+    const flight = await this.flightModel.findById(flightId).exec();
+
+    if (!flight) {
+      throw new NotFoundException('Flight not found');
+    }
+
+    if (
+      !user.assignedAirline ||
+      String(user.assignedAirline) !== String(flight.airlineId)
+    ) {
+      throw new ForbiddenException(
+        'You can only export passengers for your assigned airline',
+      );
+    }
+
+    const bookings = await this.flightBookingModel
+      .find({
+        'legs.flightId': new Types.ObjectId(flightId),
+        status: FlightBookingStatus.CONFIRMED,
+      })
+      .sort({ createdAt: -1 })
+      .exec();
+    const rows = [
+      [
+        'Booking Reference',
+        'First Name',
+        'Last Name',
+        'Passport Number',
+        'Nationality',
+        'Date of Birth',
+      ],
+      ...bookings.flatMap((booking) =>
+        booking.passengers.map((passenger) => [
+          booking.bookingReference ?? String(booking._id),
+          passenger.firstName,
+          passenger.lastName,
+          passenger.passportNumber,
+          passenger.nationality,
+          new Date(passenger.dateOfBirth).toISOString().slice(0, 10),
+        ]),
+      ),
+    ];
+    const csv = rows
+      .map((row) =>
+        row
+          .map((value) => `"${String(value).replaceAll('"', '""')}"`)
+          .join(','),
+      )
+      .join('\r\n');
+
+    return csv;
   }
-
-  const flight = await this.flightModel.findById(flightId).exec();
-
-  if (!flight) {
-    throw new NotFoundException('Flight not found');
-  }
-
-  if (
-    !user.assignedAirline ||
-    String(user.assignedAirline) !== String(flight.airlineId)
-  ) {
-    throw new ForbiddenException(
-      'You can only view bookings for your assigned airline',
-    );
-  }
-
-  return this.flightBookingModel
-    .find({
-      'legs.flightId': new Types.ObjectId(flightId),
-      status: { $in: [FlightBookingStatus.CONFIRMED, FlightBookingStatus.CANCELLED] },
-    })
-    .sort({ createdAt: -1 })
-    .exec();
-}
-
-async exportPassengersCsv(
-  flightId: string,
-  actorId: string,
-) {
-  if (
-    !Types.ObjectId.isValid(flightId) ||
-    !Types.ObjectId.isValid(actorId)
-  ) {
-    throw new NotFoundException('Flight not found');
-  }
-
-  const user = await this.usersService.findById(actorId);
-
-  if (!user) {
-    throw new ForbiddenException('User not found');
-  }
-
-  const flight = await this.flightModel.findById(flightId).exec();
-
-  if (!flight) {
-    throw new NotFoundException('Flight not found');
-  }
-
-  if (
-    !user.assignedAirline ||
-    String(user.assignedAirline) !== String(flight.airlineId)
-  ) {
-    throw new ForbiddenException(
-      'You can only export passengers for your assigned airline',
-    );
-  }
-
-  const bookings = await this.flightBookingModel
-    .find({ 'legs.flightId': new Types.ObjectId(flightId), status: FlightBookingStatus.CONFIRMED })
-    .sort({ createdAt: -1 })
-    .exec();
-  const rows = [
-    ['Booking Reference', 'First Name', 'Last Name', 'Passport Number', 'Nationality', 'Date of Birth'],
-    ...bookings.flatMap((booking) =>
-      booking.passengers.map((passenger) => [
-        booking.bookingReference ?? String(booking._id),
-        passenger.firstName,
-        passenger.lastName,
-        passenger.passportNumber,
-        passenger.nationality,
-        new Date(passenger.dateOfBirth).toISOString().slice(0, 10),
-      ]),
-    ),
-  ];
-  const csv = rows
-    .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
-    .join('\r\n');
-
-  return csv;
-}
-
 }
