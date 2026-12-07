@@ -1488,3 +1488,51 @@ test('deleting budgets, transport, activities and days removes dependent data an
     0,
   );
 });
+
+test('Member 6 planner links activity costs, filters public trips by duration, and keeps copies independent', async () => {
+  const created = (await send('post', '/api/itineraries', {
+    title: 'Planner verification',
+    countryCodes: ['EG', 'AE'],
+    startDate: '2026-12-30',
+  }).expect(201)).body;
+  const root = '/api/itineraries/' + created._id;
+  const first = (await send('post', root + '/days', { cityId: 'cairo' }).expect(201)).body;
+  const second = (await send('post', root + '/days', { cityId: 'dubai' }).expect(201)).body;
+  const activityRoute = root + '/days/' + first.days[0]._id + '/activities';
+  await send('post', activityRoute, { title: 'Invalid', cost: { amount: -1, currency: 'EGP' } }).expect(400);
+  const planned = (await send('post', activityRoute, {
+    title: 'Museum',
+    cost: { amount: 250, currency: 'EGP' },
+  }).expect(201)).body;
+  const activity = planned.days[0].activities[0];
+  assert.equal(planned.days[0].budgets[0].activityId, activity._id);
+  const activityPath = '/api/activities/' + activity._id;
+  const renamed = (await send('patch', activityPath, { title: 'Museum visit' }).expect(200)).body;
+  assert.equal(renamed.days[0].budgets[0].description, 'Museum visit');
+  const summary = (await send('get', root + '/budget-summary?currency=EGP').expect(200)).body;
+  assert.equal(summary.categories.activities, '250.00');
+  assert.equal(summary.days[0].total, '250.00');
+  const transport = (await send('post', root + '/transport-costs', {
+    mode: 'Flight', description: 'Cairo to Dubai', amount: 20, currency: 'USD',
+    fromDayId: second.days[0]._id, toDayId: second.days[1]._id,
+  }).expect(201)).body;
+  assert.equal(transport.transportCosts[0].mode, 'Flight');
+  await send('patch', root, { visibility: 'public' }).expect(200);
+  const publicPath = '/api/itineraries/public/';
+  assert.equal((await api.get(publicPath + created._id).expect(200)).body.authorName, 'Member Eight Test');
+  assert.equal((await api.get(publicPath + 'search?duration=2&sortBy=updatedAt').expect(200)).body.results[0]._id, created._id);
+  assert.equal((await api.get(publicPath + 'search?duration=1').expect(200)).body.pagination.total, 0);
+  const clone = (await send('post', root + '/clone', {}, other).expect(201)).body;
+  assert.equal(clone.visibility, 'private');
+  const copyActivity = clone.days[0].activities[0];
+  assert.notEqual(copyActivity._id, activity._id);
+  assert.equal(clone.days[0].budgets[0].activityId, copyActivity._id);
+  const cleared = (await send('patch', '/api/activities/' + copyActivity._id, { cost: null }, other).expect(200)).body;
+  assert.equal(cleared.days[0].budgets.length, 0);
+  const original = (await send('get', root).expect(200)).body;
+  assert.equal(original.days[0].budgets[0].amount, '250');
+  const removed = (await send('delete', activityPath).expect(200)).body;
+  assert.equal(removed.days[0].budgets.length, 0);
+  await send('delete', '/api/itineraries/' + clone._id, undefined, other).expect(200);
+  await send('delete', root).expect(200);
+});

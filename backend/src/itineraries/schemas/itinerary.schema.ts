@@ -35,6 +35,7 @@ export const ActivitySchema = SchemaFactory.createForClass(Activity);
 @Schema()
 export class BudgetEntry {
   _id: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, default: null }) activityId?: Types.ObjectId | null;
   @Prop({ required: true, type: String, enum: Object.values(BudgetCategory) }) category: BudgetCategory;
   @Prop({ required: true, trim: true }) description: string;
   @Prop({ required: true, type: Types.Decimal128 }) amount: Types.Decimal128;
@@ -57,6 +58,7 @@ export const ItineraryDaySchema = SchemaFactory.createForClass(ItineraryDay);
 @Schema()
 export class TransportCost {
   _id: Types.ObjectId;
+  @Prop({ type: String, default: null, trim: true, maxlength: 50 }) mode?: string | null;
   @Prop({ required: true, type: Types.ObjectId }) fromDayId: Types.ObjectId;
   @Prop({ required: true, type: Types.ObjectId }) toDayId: Types.ObjectId;
   @Prop({ required: true, trim: true }) description: string;

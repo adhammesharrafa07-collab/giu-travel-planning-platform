@@ -36,6 +36,7 @@ import {
   ItineraryHotelQueryDto,
   ItineraryFlightQueryDto,
 } from './dto/itinerary.dto.js';
+import { UsersService } from '../users/users.service.js';
 import { ItineraryReferenceService } from './itinerary-reference.service.js';
 import { ExchangeRateService } from '../exchange-rates/exchange-rates.service.js';
 import { UploadsService } from '../uploads/uploads.service.js';
@@ -61,6 +62,7 @@ export class ItinerariesService {
     private readonly uploads: UploadsService,
     private readonly hotels: HotelsService,
     private readonly flights: FlightsService,
+    private readonly users: UsersService,
   ) {}
 
   private id(id: string) {
@@ -176,6 +178,7 @@ export class ItinerariesService {
         category: budget.category,
         description: budget.description,
         amount: budget.amount.toString(),
+        activityId: budget.activityId ? String(budget.activityId) : null,
         currency: budget.currency,
       })),
     }));
@@ -189,6 +192,7 @@ export class ItinerariesService {
         fromDayId: String(cost.fromDayId),
         toDayId: String(cost.toDayId),
         description: cost.description,
+        mode: cost.mode ?? null,
         amount: cost.amount.toString(),
         currency: cost.currency,
       })),
@@ -224,6 +228,7 @@ export class ItinerariesService {
         { countryCodes: query.countryCode },
       ];
     if (query.cityId) filter['days.cityId'] = query.cityId;
+    if (query.duration !== undefined) filter.days = { $size: query.duration };
     const [docs, total] = await Promise.all([
       this.model
         .find(filter)
@@ -244,14 +249,23 @@ export class ItinerariesService {
     };
   }
   async get(id: string, ownerId: string) {
-    return this.view(await this.owned(id, ownerId));
+    const doc = await this.owned(id, ownerId);
+    return { ...this.view(doc), originalAuthorName: await this.authorName(doc.originalAuthorId) };
   }
   async getPublic(id: string) {
     const doc = await this.model
       .findOne({ _id: this.id(id), visibility: Visibility.PUBLIC, isHidden: { $ne: true } })
       .exec();
     if (!doc) throw new NotFoundException('Public itinerary not found');
-    return this.view(doc);
+    const [authorName, originalAuthorName] = await Promise.all([
+      this.authorName(doc.ownerId), this.authorName(doc.originalAuthorId),
+    ]);
+    return { ...this.view(doc), authorName, originalAuthorName };
+  }
+  private async authorName(id?: Types.ObjectId | null) {
+    if (!id) return null;
+    const user = await this.users.findById(String(id));
+    return !user || user.status === 'deactivated' ? 'Deleted user' : user.name;
   }
   async update(id: string, ownerId: string, dto: UpdateItineraryDto) {
     const doc = await this.owned(id, ownerId);
@@ -357,8 +371,9 @@ export class ItinerariesService {
     const doc = await this.owned(id, ownerId);
     const day = this.day(doc, dayId);
     await this.reference.attraction(dto.attractionId, day.cityId);
+    const activityId = new Types.ObjectId();
     day.activities.push({
-      _id: new Types.ObjectId(),
+      _id: activityId,
       title: dto.title,
       description: dto.description ?? '',
       attractionId: dto.attractionId ?? null,
@@ -366,6 +381,7 @@ export class ItinerariesService {
       bookingUrl: dto.bookingUrl ?? null,
       images: [],
     });
+    await this.setActivityCost(day, activityId, dto.title, dto.cost);
     return this.save(doc);
   }
   private activity(doc: ItineraryDocument, id: string) {
@@ -382,8 +398,33 @@ export class ItinerariesService {
     const { day, activity } = this.activity(doc, id);
     if (dto.attractionId !== undefined)
       await this.reference.attraction(dto.attractionId, day.cityId);
-    Object.assign(activity, dto);
+    const { cost, ...fields } = dto;
+    Object.assign(activity, fields);
+    await this.setActivityCost(day, activity._id, activity.title, cost);
     return this.save(doc);
+  }
+  private async setActivityCost(
+    day: ItineraryDay,
+    activityId: Types.ObjectId,
+    title: string,
+    cost: CreateActivityDto['cost'],
+  ) {
+    const entry = day.budgets.find((budget) => String(budget.activityId) === String(activityId));
+    if (cost === undefined) {
+      if (entry) entry.description = title;
+      return;
+    }
+    if (cost === null) {
+      day.budgets = day.budgets.filter((budget) => String(budget.activityId) !== String(activityId));
+      return;
+    }
+    await this.reference.currency(cost.currency);
+    const fields = {
+      activityId, description: title, category: BudgetCategory.ACTIVITIES,
+      amount: Types.Decimal128.fromString(String(cost.amount)), currency: cost.currency,
+    };
+    if (entry) Object.assign(entry, fields);
+    else day.budgets.push({ _id: new Types.ObjectId(), ...fields });
   }
   async removeActivity(id: string, ownerId: string) {
     const doc = await this.child(id, ownerId, 'days.activities._id');
@@ -391,6 +432,7 @@ export class ItinerariesService {
     day.activities = day.activities.filter(
       (activity) => String(activity._id) !== id,
     );
+    day.budgets = day.budgets.filter((entry) => String(entry.activityId) !== id);
     const result = await this.save(doc);
     await this.cleanup(activity.images);
     return result;
@@ -446,6 +488,7 @@ export class ItinerariesService {
     const budget = doc.days
       .flatMap((day) => day.budgets)
       .find((budget) => String(budget._id) === id)!;
+    if (budget.activityId) throw new BadRequestException('Edit this cost from its activity');
     if (dto.currency !== undefined) await this.reference.currency(dto.currency);
     const { amount, ...rest } = dto;
     Object.assign(
@@ -459,9 +502,10 @@ export class ItinerariesService {
   }
   async removeBudget(id: string, ownerId: string) {
     const doc = await this.child(id, ownerId, 'days.budgets._id');
-    doc.days.forEach((day) => {
-      day.budgets = day.budgets.filter((budget) => String(budget._id) !== id);
-    });
+    const day = doc.days.find((day) => day.budgets.some((budget) => String(budget._id) === id))!;
+    const entry = day.budgets.find((budget) => String(budget._id) === id)!;
+    if (entry.activityId) throw new BadRequestException('Remove this cost from its activity');
+    day.budgets = day.budgets.filter((budget) => String(budget._id) !== id);
     return this.save(doc);
   }
   async addTransport(id: string, ownerId: string, dto: CreateTransportDto) {
@@ -469,6 +513,7 @@ export class ItinerariesService {
     await this.reference.currency(dto.currency);
     doc.transportCosts.push({
       description: dto.description,
+      mode: dto.mode ?? null,
       currency: dto.currency,
       _id: new Types.ObjectId(),
       fromDayId: this.id(dto.fromDayId),
@@ -642,6 +687,7 @@ export class ItinerariesService {
       const days: ItineraryDay[] = [];
       for (const day of source.days) {
         const activities: Activity[] = [];
+        const activityIds = new Map<string, Types.ObjectId>();
         for (const activity of day.activities) {
           const images: ActivityImage[] = [];
           for (const image of activity.images) {
@@ -687,8 +733,10 @@ export class ItinerariesService {
             copiedImages.push(upload);
             images.push({ _id: new Types.ObjectId(), ...upload });
           }
+          const activityId = new Types.ObjectId();
+          activityIds.set(String(activity._id), activityId);
           activities.push({
-            _id: new Types.ObjectId(),
+            _id: activityId,
             title: activity.title,
             description: activity.description,
             attractionId: activity.attractionId,
@@ -707,6 +755,7 @@ export class ItinerariesService {
           budgets: day.budgets.map((entry) => ({
             _id: new Types.ObjectId(),
             category: entry.category,
+            activityId: activityIds.get(String(entry.activityId)) ?? null,
             description: entry.description,
             amount: Types.Decimal128.fromString(entry.amount.toString()),
             currency: entry.currency,
@@ -728,6 +777,7 @@ export class ItinerariesService {
           fromDayId: dayIds.get(String(cost.fromDayId)),
           toDayId: dayIds.get(String(cost.toDayId)),
           description: cost.description,
+          mode: cost.mode ?? null,
           amount: Types.Decimal128.fromString(cost.amount.toString()),
           currency: cost.currency,
         })),
