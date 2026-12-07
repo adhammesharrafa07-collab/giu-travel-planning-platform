@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { PaginationDto } from '../../common/dto/pagination.dto.js';
 
 export class PostsQueryDto extends PaginationDto {
@@ -14,4 +14,9 @@ export class PostsQueryDto extends PaginationDto {
   @IsString()
   @MaxLength(30)
   tag?: string;
+
+  @ApiPropertyOptional({ enum: ['newest', 'popular'], default: 'newest' })
+  @IsOptional()
+  @IsIn(['newest', 'popular'])
+  sort?: 'newest' | 'popular';
 }

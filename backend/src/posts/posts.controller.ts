@@ -63,11 +63,12 @@ export class PostsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'tag', required: false, type: String })
-  @ApiQuery({ name: 'q', required: false, type: String, description: 'Search by title, tag, or author name; ordered by likes plus comments' })
+  @ApiQuery({ name: 'q', required: false, type: String, description: 'Search by title, tag, or author name' })
+  @ApiQuery({ name: 'sort', required: false, enum: ['newest', 'popular'] })
   findAll(
     @Query() query: PostsQueryDto,
   ) {
-    return this.postsService.findAll(query, query.tag, query.q);
+    return this.postsService.findAll(query, query.tag, query.q, query.sort);
   }
 
   @Get('mine')
@@ -79,6 +80,17 @@ export class PostsController {
     @Query() pagination: PaginationDto,
   ) {
     return this.postsService.findMine(user.sub, pagination);
+  }
+
+  @Get(':id/like')
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Check whether the authenticated user liked a post' })
+  getLikeState(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.postsService.hasLiked(id, user.sub);
   }
 
   @Get(':id')
