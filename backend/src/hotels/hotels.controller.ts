@@ -28,7 +28,10 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { UserRole } from '../users/schemas/user.schema.js';
-import { AvailabilityDto, HotelCalendarQueryDto } from './dto/availability.dto.js';
+import {
+  AvailabilityDto,
+  HotelCalendarQueryDto,
+} from './dto/availability.dto.js';
 import { CreateHotelDto } from './dto/create-hotel.dto.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
 import { SearchHotelsDto } from './dto/search-hotels.dto.js';
@@ -75,13 +78,58 @@ export class HotelsController {
   @ApiOperation({ summary: 'List reservations for the assigned hotel' })
   @ApiResponse({ status: 200, description: 'Read-only hotel reservations' })
   @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
-  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    minimum: 1,
+    maximum: 100,
+  })
   getHotelReservations(
     @Param('id') hotelId: string,
     @CurrentUser() user: AuthenticatedUser,
     @Query() pagination: PaginationDto,
   ) {
-    return this.hotelsService.getHotelReservations(hotelId, user.sub, pagination);
+    return this.hotelsService.getHotelReservations(
+      hotelId,
+      user.sub,
+      pagination,
+    );
+  }
+
+  @Get(':id/reference/cities')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOTEL_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({
+    summary:
+      'List seeded city and country options for the assigned hotel profile',
+  })
+  @ApiResponse({ status: 200, description: 'Seeded hotel location choices' })
+  getHotelLocationOptions(
+    @Param('id') hotelId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.hotelsService.listReferenceCitiesForModerator(
+      hotelId,
+      user.sub,
+    );
+  }
+
+  @Get(':id/rooms')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOTEL_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({
+    summary: 'List all rooms for the assigned hotel, including inactive rooms',
+  })
+  @ApiResponse({ status: 200, description: 'Paginated room inventory' })
+  getRooms(
+    @Param('id') hotelId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() pagination: PaginationDto,
+  ) {
+    return this.hotelsService.listRooms(hotelId, user.sub, pagination);
   }
 
   @Get(':id/rooms/available')
@@ -101,7 +149,10 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'Set room availability for a calendar date or inclusive date range' })
+  @ApiOperation({
+    summary:
+      'Set room availability for a calendar date or inclusive date range',
+  })
   @ApiResponse({ status: 200, description: 'Availability saved' })
   setRoomAvailability(
     @Param('id') hotelId: string,
@@ -121,7 +172,10 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'Update room availability for a calendar date or inclusive date range' })
+  @ApiOperation({
+    summary:
+      'Update room availability for a calendar date or inclusive date range',
+  })
   @ApiResponse({ status: 200, description: 'Availability updated' })
   updateRoomAvailability(
     @Param('id') hotelId: string,
@@ -141,9 +195,15 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @ApiOperation({ summary: 'View room status and reservation references by night for the assigned hotel' })
-  getRoomCalendar(@Param('id') hotelId: string, @Query() query: HotelCalendarQueryDto,
-    @CurrentUser() user: AuthenticatedUser) {
+  @ApiOperation({
+    summary:
+      'View room status and reservation references by night for the assigned hotel',
+  })
+  getRoomCalendar(
+    @Param('id') hotelId: string,
+    @Query() query: HotelCalendarQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     return this.hotelsService.getRoomCalendar(hotelId, query, user.sub);
   }
 
@@ -151,8 +211,17 @@ export class HotelsController {
   @ApiOperation({ summary: 'Get availability records for a hotel' })
   @ApiResponse({ status: 200, description: 'Hotel room availability records' })
   @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
-  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
-  getHotelAvailability(@Param('id') hotelId: string, @Query() pagination: PaginationDto) {
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    minimum: 1,
+    maximum: 100,
+  })
+  getHotelAvailability(
+    @Param('id') hotelId: string,
+    @Query() pagination: PaginationDto,
+  ) {
     return this.hotelsService.getHotelAvailability(hotelId, pagination);
   }
 
@@ -193,7 +262,10 @@ export class HotelsController {
     summary: 'Delete a never-reserved room after checking future reservations',
   })
   @ApiResponse({ status: 200, description: 'Room deactivated' })
-  @ApiResponse({ status: 409, description: 'A room with an active booking cannot be deactivated' })
+  @ApiResponse({
+    status: 409,
+    description: 'A room with an active booking cannot be deactivated',
+  })
   deleteRoom(
     @Param('id') hotelId: string,
     @Param('roomId') roomId: string,
@@ -241,10 +313,20 @@ export class HotelsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOTEL_MODERATOR)
   @ApiCookieAuth('access_token')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
+  )
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
-  @ApiOperation({ summary: 'Upload a photo to the assigned hotel (maximum 5 photos)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({
+    summary: 'Upload a photo to the assigned hotel (maximum 5 photos)',
+  })
   addHotelImage(
     @Param('id') hotelId: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -264,4 +346,5 @@ export class HotelsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.hotelsService.removeHotelImage(hotelId, imageId, user.sub);
-  }}
+  }
+}

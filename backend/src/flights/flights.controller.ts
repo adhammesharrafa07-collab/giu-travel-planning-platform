@@ -1,4 +1,3 @@
-
 import {
   Body,
   Controller,
@@ -33,13 +32,36 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { UserRole } from '../users/schemas/user.schema.js';
+import { PaginationDto } from '../common/dto/pagination.dto.js';
 
 @ApiTags('Flights')
 @Controller('flights')
 export class FlightsController {
-  constructor(
-    private readonly flightsService: FlightsService,
-  ) {}
+  constructor(private readonly flightsService: FlightsService) {}
+
+  @Get('airline/:airlineId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({
+    summary:
+      'List all scheduled and historical flights for the assigned airline',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated assigned-airline flight inventory',
+  })
+  listAssignedAirlineFlights(
+    @Param('airlineId') airlineId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() pagination: PaginationDto,
+  ) {
+    return this.flightsService.listForAssignedAirline(
+      airlineId,
+      user.sub,
+      pagination,
+    );
+  }
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -120,12 +142,7 @@ export class FlightsController {
     @Body() dto: UpdateFlightCabinDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.flightsService.updateCabin(
-      id,
-      cabinId,
-      dto,
-      user.sub,
-    );
+    return this.flightsService.updateCabin(id, cabinId, dto, user.sub);
   }
 
   @Post(':id/cancel')

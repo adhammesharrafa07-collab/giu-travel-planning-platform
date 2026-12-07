@@ -11,7 +11,10 @@ import type { ClientSession, Connection } from 'mongoose';
 
 import { UsersService } from '../users/users.service.js';
 import { User, UserRole } from '../users/schemas/user.schema.js';
-import { AvailabilityDto, HotelCalendarQueryDto } from './dto/availability.dto.js';
+import {
+  AvailabilityDto,
+  HotelCalendarQueryDto,
+} from './dto/availability.dto.js';
 import { CreateHotelDto } from './dto/create-hotel.dto.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
 import { SearchHotelsDto } from './dto/search-hotels.dto.js';
@@ -31,16 +34,20 @@ import {
   ModeratorAssignmentDocument,
 } from '../admin/schemas/moderator-assignment.schema.js';
 
-export function selectRoomsForGuests<T extends { capacity: number; pricePerNight: number }>(
-  availableRooms: T[],
-  requiredRooms: number,
-  guests?: number,
-): T[] | null {
+export function selectRoomsForGuests<
+  T extends { capacity: number; pricePerNight: number },
+>(availableRooms: T[], requiredRooms: number, guests?: number): T[] | null {
   const selected = [...availableRooms]
-    .sort((a, b) => b.capacity - a.capacity || a.pricePerNight - b.pricePerNight)
+    .sort(
+      (a, b) => b.capacity - a.capacity || a.pricePerNight - b.pricePerNight,
+    )
     .slice(0, requiredRooms);
   if (selected.length < requiredRooms) return null;
-  if (guests !== undefined && selected.reduce((sum, room) => sum + room.capacity, 0) < guests) return null;
+  if (
+    guests !== undefined &&
+    selected.reduce((sum, room) => sum + room.capacity, 0) < guests
+  )
+    return null;
   return selected;
 }
 
@@ -95,11 +102,13 @@ export class HotelsService {
     return { start, end };
   }
 
-
   async createHotel(dto: CreateHotelDto) {
     const cityId = dto.cityId.trim().toLowerCase();
     const city = await this.connection.collection('cities').findOne({ cityId });
-    if (!city) throw new BadRequestException('Select a city from the seeded reference list');
+    if (!city)
+      throw new BadRequestException(
+        'Select a city from the seeded reference list',
+      );
     return this.hotelModel.create({
       name: dto.name,
       description: dto.description,
@@ -122,10 +131,16 @@ export class HotelsService {
   }
 
   async updateHotel(id: string, dto: UpdateHotelDto, userId: string) {
-    await this.assertHotelOwner(id, userId);    if (dto.cityId !== undefined) {
+    await this.assertHotelOwner(id, userId);
+    if (dto.cityId !== undefined) {
       dto.cityId = dto.cityId.trim().toLowerCase();
-      const city = await this.connection.collection('cities').findOne({ cityId: dto.cityId });
-      if (!city) throw new BadRequestException('Select a city from the seeded reference list');
+      const city = await this.connection
+        .collection('cities')
+        .findOne({ cityId: dto.cityId });
+      if (!city)
+        throw new BadRequestException(
+          'Select a city from the seeded reference list',
+        );
     }
     if (!Object.keys(dto).length)
       throw new BadRequestException(
@@ -155,6 +170,58 @@ export class HotelsService {
     });
   }
 
+  async listRooms(hotelId: string, userId: string, pagination: PaginationDto) {
+    const hotel = await this.assertHotelOwner(hotelId, userId);
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    const filter = { hotelId: hotel._id };
+    const [items, total] = await Promise.all([
+      this.roomModel
+        .find(filter)
+        .sort({ roomName: 1, _id: 1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.roomModel.countDocuments(filter).exec(),
+    ]);
+    return {
+      items,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async listReferenceCitiesForModerator(hotelId: string, userId: string) {
+    await this.assertHotelOwner(hotelId, userId);
+    const cities = await this.connection
+      .collection('cities')
+      .find({})
+      .project({ cityId: 1, name: 1, countryCode: 1 })
+      .sort({ name: 1 })
+      .toArray();
+    const codes = [
+      ...new Set(
+        cities.map((city) => String(city.countryCode ?? '')).filter(Boolean),
+      ),
+    ];
+    const countries = await this.connection
+      .collection('countries')
+      .find({ code: { $in: codes } })
+      .project({ code: 1, name: 1 })
+      .toArray();
+    const countryNames = new Map(
+      countries.map((country) => [String(country.code), String(country.name)]),
+    );
+    return cities.map((city) => ({
+      cityId: city.cityId,
+      name: city.name,
+      countryCode: city.countryCode,
+      countryName:
+        countryNames.get(String(city.countryCode)) ??
+        String(city.countryCode ?? ''),
+    }));
+  }
+
   async updateRoom(
     hotelId: string,
     roomId: string,
@@ -164,154 +231,338 @@ export class HotelsService {
     await this.assertHotelOwner(hotelId, userId);
     if (!Object.keys(dto).length)
       throw new BadRequestException('At least one room field must be supplied');
-    const roomKey = { _id: this.objectId(roomId, 'room'), hotelId: this.objectId(hotelId, 'hotel') };
-    return this.connection.transaction(async session => {
-      const room = await this.roomModel.findOneAndUpdate(roomKey, { $set: dto },
-        { session, returnDocument: 'after', runValidators: true }).exec();
+    const roomKey = {
+      _id: this.objectId(roomId, 'room'),
+      hotelId: this.objectId(hotelId, 'hotel'),
+    };
+    return this.connection.transaction(async (session) => {
+      const room = await this.roomModel
+        .findOneAndUpdate(
+          roomKey,
+          { $set: dto },
+          { session, returnDocument: 'after', runValidators: true },
+        )
+        .exec();
       if (!room) throw new NotFoundException('Room not found');
       if (dto.isActive === false)
-        await this.assertNoReservations([room._id], new Date(), undefined, session);
+        await this.assertNoReservations(
+          [room._id],
+          new Date(),
+          undefined,
+          session,
+        );
       return room;
     });
   }
 
   async deleteRoom(hotelId: string, roomId: string, userId: string) {
     await this.assertHotelOwner(hotelId, userId);
-    const roomKey = { _id: this.objectId(roomId, 'room'), hotelId: this.objectId(hotelId, 'hotel') };
-    return this.connection.transaction(async session => {
-      const removed = await this.roomModel.findOneAndDelete(roomKey, { session }).exec();
+    const roomKey = {
+      _id: this.objectId(roomId, 'room'),
+      hotelId: this.objectId(hotelId, 'hotel'),
+    };
+    return this.connection.transaction(async (session) => {
+      const removed = await this.roomModel
+        .findOneAndDelete(roomKey, { session })
+        .exec();
       if (!removed) throw new NotFoundException('Room not found');
-      const history = await this.connection.collection('hotelbookings').findOne(
-        { hotelId: roomKey.hotelId, 'rooms.roomId': roomKey._id }, { session, projection: { _id: 1 } });
-      if (history) throw new ConflictException('A room with reservation history cannot be deleted');
-      await this.assertNoReservations([roomKey._id], new Date(), undefined, session);
-      await this.availabilityModel.deleteMany({ roomId: roomKey._id }, { session }).exec();
+      const history = await this.connection
+        .collection('hotelbookings')
+        .findOne(
+          { hotelId: roomKey.hotelId, 'rooms.roomId': roomKey._id },
+          { session, projection: { _id: 1 } },
+        );
+      if (history)
+        throw new ConflictException(
+          'A room with reservation history cannot be deleted',
+        );
+      await this.assertNoReservations(
+        [roomKey._id],
+        new Date(),
+        undefined,
+        session,
+      );
+      await this.availabilityModel
+        .deleteMany({ roomId: roomKey._id }, { session })
+        .exec();
       return { deleted: true, roomId };
     });
   }
 
-  private async assertNoReservations(ids: Types.ObjectId[], start: Date, end: Date | undefined, session: ClientSession) {
+  private async assertNoReservations(
+    ids: Types.ObjectId[],
+    start: Date,
+    end: Date | undefined,
+    session: ClientSession,
+  ) {
     const now = new Date();
     const firstNight = new Date(start);
     firstNight.setUTCHours(0, 0, 0, 0);
-    const night = await this.roomNightLockModel.exists({
-      roomId: { $in: ids }, date: end ? { $gte: firstNight, $lt: end } : { $gte: firstNight },
-      $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: now } }],
-    }).session(session);
-    if (night) throw new ConflictException('A selected room has an overlapping reservation');
-    const reservation = await this.connection.collection('hotelbookings').findOne({
-      'rooms.roomId': { $in: ids }, checkOut: { $gt: start }, ...(end && { checkIn: { $lt: end } }),
-      $or: [{ status: 'confirmed' }, { status: 'held', holdExpiresAt: { $gt: now } }],
-    }, { session, projection: { _id: 1 } });
-    if (reservation) throw new ConflictException('A selected room has an overlapping reservation');
+    const night = await this.roomNightLockModel
+      .exists({
+        roomId: { $in: ids },
+        date: end ? { $gte: firstNight, $lt: end } : { $gte: firstNight },
+        $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: now } }],
+      })
+      .session(session);
+    if (night)
+      throw new ConflictException(
+        'A selected room has an overlapping reservation',
+      );
+    const reservation = await this.connection
+      .collection('hotelbookings')
+      .findOne(
+        {
+          'rooms.roomId': { $in: ids },
+          checkOut: { $gt: start },
+          ...(end && { checkIn: { $lt: end } }),
+          $or: [
+            { status: 'confirmed' },
+            { status: 'held', holdExpiresAt: { $gt: now } },
+          ],
+        },
+        { session, projection: { _id: 1 } },
+      );
+    if (reservation)
+      throw new ConflictException(
+        'A selected room has an overlapping reservation',
+      );
   }
 
   // Bookings and moderator inventory changes write the same room documents so conflicting transactions retry.
-  async lockActiveRooms(hotelId: Types.ObjectId, ids: Types.ObjectId[], session: ClientSession) {
-    const result = await this.roomModel.updateMany(
-      { _id: { $in: ids }, hotelId, isActive: true }, { $inc: { __v: 1 } }, { session }).exec();
-    if (result.matchedCount !== ids.length) throw new ConflictException('A selected room is no longer active');
+  async lockActiveRooms(
+    hotelId: Types.ObjectId,
+    ids: Types.ObjectId[],
+    session: ClientSession,
+  ) {
+    const result = await this.roomModel
+      .updateMany(
+        { _id: { $in: ids }, hotelId, isActive: true },
+        { $inc: { __v: 1 } },
+        { session },
+      )
+      .exec();
+    if (result.matchedCount !== ids.length)
+      throw new ConflictException('A selected room is no longer active');
   }
 
-  async checkBookingInventory(hotelId: Types.ObjectId, ids: Types.ObjectId[], start: Date, end: Date, session: ClientSession) {
+  async checkBookingInventory(
+    hotelId: Types.ObjectId,
+    ids: Types.ObjectId[],
+    start: Date,
+    end: Date,
+    session: ClientSession,
+  ) {
     await this.lockActiveRooms(hotelId, ids, session);
-    const blocked = await this.availabilityModel.exists({
-      roomId: { $in: ids }, date: { $gte: start, $lt: end }, $or: [{ isAvailable: false }, { isBlocked: true }],
-    }).session(session);
+    const blocked = await this.availabilityModel
+      .exists({
+        roomId: { $in: ids },
+        date: { $gte: start, $lt: end },
+        $or: [{ isAvailable: false }, { isBlocked: true }],
+      })
+      .session(session);
     if (blocked) throw new ConflictException('A selected room is unavailable');
     await this.assertNoReservations(ids, start, end, session);
   }
 
-  setRoomAvailability(hotelId: string, roomId: string, dto: AvailabilityDto, userId: string) {
+  setRoomAvailability(
+    hotelId: string,
+    roomId: string,
+    dto: AvailabilityDto,
+    userId: string,
+  ) {
     return this.writeAvailability(hotelId, roomId, dto, userId, true);
   }
 
-  updateRoomAvailability(hotelId: string, roomId: string, dto: AvailabilityDto, userId: string) {
+  updateRoomAvailability(
+    hotelId: string,
+    roomId: string,
+    dto: AvailabilityDto,
+    userId: string,
+  ) {
     return this.writeAvailability(hotelId, roomId, dto, userId, false);
   }
 
-  private async writeAvailability(hotelId: string, roomId: string, dto: AvailabilityDto, userId: string, upsert: boolean) {
+  private async writeAvailability(
+    hotelId: string,
+    roomId: string,
+    dto: AvailabilityDto,
+    userId: string,
+    upsert: boolean,
+  ) {
     const hotel = await this.assertHotelOwner(hotelId, userId);
     const id = this.objectId(roomId, 'room');
     const start = parseHotelDate(dto.date);
     const last = parseHotelDate(dto.endDate ?? dto.date);
-    if (last < start) throw new BadRequestException('endDate must be on or after date');
+    if (last < start)
+      throw new BadRequestException('endDate must be on or after date');
     const end = new Date(last.getTime() + 86_400_000);
-    const fields: Partial<Pick<RoomAvailability, 'isAvailable' | 'isBlocked' | 'priceOverride'>> = {};
-    if (dto.isAvailable !== undefined || upsert) fields.isAvailable = dto.isAvailable ?? true;
-    if (dto.isBlocked !== undefined || upsert) fields.isBlocked = dto.isBlocked ?? false;
-    if (dto.priceOverride !== undefined || upsert) fields.priceOverride = dto.priceOverride ?? null;
-    if (!Object.keys(fields).length) throw new BadRequestException('At least one availability field must be supplied');
-    return this.connection.transaction(async session => {
+    const fields: Partial<
+      Pick<RoomAvailability, 'isAvailable' | 'isBlocked' | 'priceOverride'>
+    > = {};
+    if (dto.isAvailable !== undefined || upsert)
+      fields.isAvailable = dto.isAvailable ?? true;
+    if (dto.isBlocked !== undefined || upsert)
+      fields.isBlocked = dto.isBlocked ?? false;
+    if (dto.priceOverride !== undefined || upsert)
+      fields.priceOverride = dto.priceOverride ?? null;
+    if (!Object.keys(fields).length)
+      throw new BadRequestException(
+        'At least one availability field must be supplied',
+      );
+    return this.connection.transaction(async (session) => {
       await this.lockActiveRooms(hotel._id, [id], session);
       if (fields.isBlocked || fields.isAvailable === false)
         await this.assertNoReservations([id], start, end, session);
       if (start.getTime() === last.getTime()) {
-        const row = await this.availabilityModel.findOneAndUpdate({ roomId: id, date: start }, { $set: fields },
-          { upsert, returnDocument: 'after', runValidators: true, session }).exec();
+        const row = await this.availabilityModel
+          .findOneAndUpdate(
+            { roomId: id, date: start },
+            { $set: fields },
+            { upsert, returnDocument: 'after', runValidators: true, session },
+          )
+          .exec();
         if (!row) throw new NotFoundException('Availability record not found');
         return row;
       }
       const days = (end.getTime() - start.getTime()) / 86_400_000;
       for (let offset = 0; offset < days; offset += 250) {
-        const operations = Array.from({ length: Math.min(250, days - offset) }, (_, index) => ({
-          updateOne: { filter: { roomId: id, date: new Date(start.getTime() + (offset + index) * 86_400_000) },
-            update: { $set: fields }, upsert },
-        }));
-        const result = await this.availabilityModel.bulkWrite(operations, { session });
+        const operations = Array.from(
+          { length: Math.min(250, days - offset) },
+          (_, index) => ({
+            updateOne: {
+              filter: {
+                roomId: id,
+                date: new Date(start.getTime() + (offset + index) * 86_400_000),
+              },
+              update: { $set: fields },
+              upsert,
+            },
+          }),
+        );
+        const result = await this.availabilityModel.bulkWrite(operations, {
+          session,
+        });
         if (!upsert && result.matchedCount !== operations.length)
-          throw new NotFoundException('An availability record in this range does not exist');
+          throw new NotFoundException(
+            'An availability record in this range does not exist',
+          );
       }
       return { roomId, startDate: dto.date, endDate: dto.endDate, days };
     });
   }
 
-  async getRoomCalendar(hotelId: string, query: HotelCalendarQueryDto, userId: string) {
+  async getRoomCalendar(
+    hotelId: string,
+    query: HotelCalendarQueryDto,
+    userId: string,
+  ) {
     const hotel = await this.assertHotelOwner(hotelId, userId);
     const start = parseHotelDate(query.startDate);
     const last = parseHotelDate(query.endDate);
-    if (last < start) throw new BadRequestException('endDate must be on or after startDate');
+    if (last < start)
+      throw new BadRequestException('endDate must be on or after startDate');
     const nights = (last.getTime() - start.getTime()) / 86_400_000 + 1;
     const { page, limit } = query;
     const filter = { hotelId: hotel._id };
-    const total = await this.roomModel.countDocuments(filter).exec() * nights;
+    const total = (await this.roomModel.countDocuments(filter).exec()) * nights;
     const offset = (page - 1) * limit;
     const length = Math.max(0, Math.min(limit, total - offset));
-    const pagination = { page, limit, total, totalPages: Math.ceil(total / limit) };
+    const pagination = {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    };
     if (!length) return { items: [], pagination };
     const firstRoom = Math.floor(offset / nights);
     const lastRoom = Math.floor((offset + length - 1) / nights);
-    const rooms = await this.roomModel.find(filter).sort({ roomName: 1, _id: 1 })
-      .skip(firstRoom).limit(lastRoom - firstRoom + 1).select('roomName isActive').lean().exec();
+    const rooms = await this.roomModel
+      .find(filter)
+      .sort({ roomName: 1, _id: 1 })
+      .skip(firstRoom)
+      .limit(lastRoom - firstRoom + 1)
+      .select('roomName isActive')
+      .lean()
+      .exec();
     const slots = Array.from({ length }, (_, index) => {
       const position = offset + index;
       const room = rooms[Math.floor(position / nights) - firstRoom];
-      return { room, date: new Date(start.getTime() + (position % nights) * 86_400_000) };
-    }).filter(slot => slot.room !== undefined);
+      return {
+        room,
+        date: new Date(start.getTime() + (position % nights) * 86_400_000),
+      };
+    }).filter((slot) => slot.room !== undefined);
     const now = new Date();
     const end = new Date(last.getTime() + 86_400_000);
-    const roomIds = rooms.map(room => room._id);
+    const roomIds = rooms.map((room) => room._id);
     const [overrides, bookings] = await Promise.all([
-      this.availabilityModel.find({ roomId: { $in: roomIds }, date: { $in: slots.map(slot => slot.date) },
-        $or: [{ isBlocked: true }, { isAvailable: false }] }).select('roomId date').lean().exec(),
-      this.connection.collection('hotelbookings').find({
-        hotelId: hotel._id, 'rooms.roomId': { $in: roomIds }, checkIn: { $lt: end }, checkOut: { $gt: start },
-        $or: [{ status: { $in: ['confirmed', 'completed'] } }, { status: 'held', holdExpiresAt: { $gt: now } }],
-      }, { projection: { rooms: 1, checkIn: 1, checkOut: 1, status: 1, bookingReference: 1 } }).toArray(),
+      this.availabilityModel
+        .find({
+          roomId: { $in: roomIds },
+          date: { $in: slots.map((slot) => slot.date) },
+          $or: [{ isBlocked: true }, { isAvailable: false }],
+        })
+        .select('roomId date')
+        .lean()
+        .exec(),
+      this.connection
+        .collection('hotelbookings')
+        .find(
+          {
+            hotelId: hotel._id,
+            'rooms.roomId': { $in: roomIds },
+            checkIn: { $lt: end },
+            checkOut: { $gt: start },
+            $or: [
+              { status: { $in: ['confirmed', 'completed'] } },
+              { status: 'held', holdExpiresAt: { $gt: now } },
+            ],
+          },
+          {
+            projection: {
+              rooms: 1,
+              checkIn: 1,
+              checkOut: 1,
+              status: 1,
+              bookingReference: 1,
+            },
+          },
+        )
+        .toArray(),
     ]);
     const items = slots.map(({ room, date }) => {
       const id = String(room!._id);
-      const booking = bookings.find(row => row.checkIn <= date && row.checkOut > date &&
-        row.rooms.some((item: { roomId: Types.ObjectId }) => String(item.roomId) === id));
-      const blocked = !room!.isActive || overrides.some(row => String(row.roomId) === id && row.date.getTime() === date.getTime());
-      return { roomId: id, roomName: room!.roomName, date: date.toISOString().slice(0, 10),
+      const booking = bookings.find(
+        (row) =>
+          row.checkIn <= date &&
+          row.checkOut > date &&
+          row.rooms.some(
+            (item: { roomId: Types.ObjectId }) => String(item.roomId) === id,
+          ),
+      );
+      const blocked =
+        !room!.isActive ||
+        overrides.some(
+          (row) =>
+            String(row.roomId) === id && row.date.getTime() === date.getTime(),
+        );
+      return {
+        roomId: id,
+        roomName: room!.roomName,
+        date: date.toISOString().slice(0, 10),
         status: booking ? 'booked' : blocked ? 'blocked' : 'available',
-        reservationStatus: booking?.status ?? null, bookingReference: booking?.bookingReference ?? null };
+        reservationStatus: booking?.status ?? null,
+        bookingReference: booking?.bookingReference ?? null,
+      };
     });
     return { items, pagination };
   }
 
-  async getHotelAvailability(hotelId: string, pagination: PaginationDto = new PaginationDto()) {
+  async getHotelAvailability(
+    hotelId: string,
+    pagination: PaginationDto = new PaginationDto(),
+  ) {
     const hotel = await this.getHotelById(hotelId);
     const rooms = await this.roomModel
       .find({ hotelId: hotel._id, isActive: true })
@@ -321,11 +572,18 @@ export class HotelsService {
     const limit = Math.min(100, Math.max(1, pagination.limit || 10));
     const filter = { roomId: { $in: rooms.map((room) => room._id) } };
     const [items, total] = await Promise.all([
-      this.availabilityModel.find(filter).sort({ date: 1 })
-        .skip((page - 1) * limit).limit(limit).exec(),
+      this.availabilityModel
+        .find(filter)
+        .sort({ date: 1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .exec(),
       this.availabilityModel.countDocuments(filter).exec(),
     ]);
-    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    return {
+      items,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
   }
 
   async isRoomAvailable(
@@ -411,7 +669,9 @@ export class HotelsService {
       ),
     );
     const availability = await this.availabilityModel
-      .find({ roomId: roomObjectId, date: { $gte: start, $lt: end } }, null, { session })
+      .find({ roomId: roomObjectId, date: { $gte: start, $lt: end } }, null, {
+        session,
+      })
       .lean()
       .exec();
     const overrides = new Map(
@@ -444,7 +704,10 @@ export class HotelsService {
       isActive: true,
     };
     if (dto.guests !== undefined) filter.capacity = { $gte: dto.guests };
-    const rooms = await this.roomModel.find(filter).sort({ roomName: 1, _id: 1 }).exec();
+    const rooms = await this.roomModel
+      .find(filter)
+      .sort({ roomName: 1, _id: 1 })
+      .exec();
     const availableRooms = [];
     for (const room of rooms) {
       if (await this.isRoomAvailable(String(room._id), start, end))
@@ -454,13 +717,22 @@ export class HotelsService {
     const limit = Math.min(100, Math.max(1, dto.limit || 10));
     const count = availableRooms.length;
     const pageRooms = availableRooms.slice((page - 1) * limit, page * limit);
-    const quotedRooms = await Promise.all(pageRooms.map(async (room) => {
-      const nightlyPrices = await this.getRoomNightlyPrices(String(room._id), start, end);
-      return Object.assign(room.toObject(), {
-        nightlyPrices,
-        totalStayPrice: nightlyPrices.reduce((total, price) => total + price, 0),
-      });
-    }));
+    const quotedRooms = await Promise.all(
+      pageRooms.map(async (room) => {
+        const nightlyPrices = await this.getRoomNightlyPrices(
+          String(room._id),
+          start,
+          end,
+        );
+        return Object.assign(room.toObject(), {
+          nightlyPrices,
+          totalStayPrice: nightlyPrices.reduce(
+            (total, price) => total + price,
+            0,
+          ),
+        });
+      }),
+    );
     return {
       hotelId: String(hotel._id),
       checkIn: dto.checkIn,
@@ -468,7 +740,12 @@ export class HotelsService {
       guests: dto.guests,
       availableRooms: quotedRooms,
       count,
-      pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) },
+      pagination: {
+        page,
+        limit,
+        total: count,
+        totalPages: Math.ceil(count / limit),
+      },
     };
   }
 
@@ -493,12 +770,24 @@ export class HotelsService {
     }
 
     const hotelFilter: Record<string, unknown> = { isActive: true };
-    if (dto.destination) hotelFilter.cityId = dto.destination.trim().toLowerCase();
+    if (dto.destination)
+      hotelFilter.cityId = dto.destination.trim().toLowerCase();
     if (dto.countryCode) {
-      const country = await this.connection.collection('countries').findOne({ code: dto.countryCode });
-      if (!country) throw new BadRequestException('Select a country from the seeded reference list');
-      const cityRows = await this.connection.collection('cities').find({ countryCode: dto.countryCode }).project({ cityId: 1 }).toArray();
-      const cityIds = cityRows.map((city) => city.cityId).filter((id): id is string => typeof id === 'string');
+      const country = await this.connection
+        .collection('countries')
+        .findOne({ code: dto.countryCode });
+      if (!country)
+        throw new BadRequestException(
+          'Select a country from the seeded reference list',
+        );
+      const cityRows = await this.connection
+        .collection('cities')
+        .find({ countryCode: dto.countryCode })
+        .project({ cityId: 1 })
+        .toArray();
+      const cityIds = cityRows
+        .map((city) => city.cityId)
+        .filter((id): id is string => typeof id === 'string');
       hotelFilter.cityId = dto.destination
         ? { $in: cityIds, $eq: dto.destination.trim().toLowerCase() }
         : { $in: cityIds };
@@ -539,7 +828,11 @@ export class HotelsService {
           availableRooms.push(room);
       }
       const roomsNeeded = Math.max(1, dto.rooms ?? 1);
-      const selectedRooms = selectRoomsForGuests(availableRooms, roomsNeeded, dto.guests);
+      const selectedRooms = selectRoomsForGuests(
+        availableRooms,
+        roomsNeeded,
+        dto.guests,
+      );
       if (!selectedRooms) continue;
       const hotelData = hotel.toObject() as unknown as Record<string, unknown>;
       matches.push({
@@ -547,7 +840,10 @@ export class HotelsService {
         rooms: selectedRooms,
         availableRoomCount: availableRooms.length,
         roomsRequired: roomsNeeded,
-        lowestPrice: selectedRooms.reduce((sum, room) => sum + room.pricePerNight, 0),
+        lowestPrice: selectedRooms.reduce(
+          (sum, room) => sum + room.pricePerNight,
+          0,
+        ),
         name: hotel.name,
         starRating: hotel.starRating,
       });
@@ -580,9 +876,13 @@ export class HotelsService {
     if (dto.cancellationPolicy !== undefined)
       fields['policies.cancellationPolicy'] = dto.cancellationPolicy;
     if (dto.cancellationRules !== undefined) {
-      const thresholds = dto.cancellationRules.map((rule) => rule.hoursBeforeCheckIn);
+      const thresholds = dto.cancellationRules.map(
+        (rule) => rule.hoursBeforeCheckIn,
+      );
       if (new Set(thresholds).size !== thresholds.length)
-        throw new BadRequestException('Cancellation rule hour thresholds must be unique');
+        throw new BadRequestException(
+          'Cancellation rule hour thresholds must be unique',
+        );
       fields['policies.cancellationRules'] = dto.cancellationRules;
     }
     if (dto.smokingAllowed !== undefined)
@@ -616,13 +916,45 @@ export class HotelsService {
     const limit = Math.min(100, Math.max(1, pagination.limit || 10));
     const filter = { hotelId: this.objectId(hotelId, 'hotel') };
     const bookings = this.connection.collection('hotelbookings');
-    const [items, total] = await Promise.all([
-      bookings.find(filter).sort({ checkIn: 1 }).skip((page - 1) * limit).limit(limit).toArray(),
+    const [bookingsPage, total] = await Promise.all([
+      bookings
+        .find(filter)
+        .sort({ checkIn: 1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
       bookings.countDocuments(filter),
     ]);
-    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    const ownerIds = bookingsPage
+      .map((row) => row.ownerId)
+      .filter((id): id is Types.ObjectId => id instanceof Types.ObjectId);
+    const owners = ownerIds.length
+      ? await this.userModel
+          .find({ _id: { $in: ownerIds } })
+          .select('name email')
+          .lean()
+          .exec()
+      : [];
+    const ownerById = new Map(
+      owners.map((owner) => [
+        String(owner._id),
+        { name: owner.name, email: owner.email },
+      ]),
+    );
+    const items = bookingsPage.map((row) => ({
+      ...row,
+      user: ownerById.get(String(row.ownerId)) ?? null,
+    }));
+    return {
+      items,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
   }
-  async addHotelImage(hotelId: string, userId: string, file: UploadedImageFile) {
+  async addHotelImage(
+    hotelId: string,
+    userId: string,
+    file: UploadedImageFile,
+  ) {
     const hotel = await this.assertHotelOwner(hotelId, userId);
     hotel.images ??= [];
     if (hotel.images.length >= 5)
@@ -640,8 +972,11 @@ export class HotelsService {
   async removeHotelImage(hotelId: string, imageId: string, userId: string) {
     const imageObjectId = this.objectId(imageId, 'image');
     const hotel = await this.assertHotelOwner(hotelId, userId);
-    const imageIndex = hotel.images.findIndex((image) => String(image._id) === String(imageObjectId));
-    if (imageIndex < 0) throw new NotFoundException('Image not found on this hotel');
+    const imageIndex = hotel.images.findIndex(
+      (image) => String(image._id) === String(imageObjectId),
+    );
+    if (imageIndex < 0)
+      throw new NotFoundException('Image not found on this hotel');
     const image = hotel.images[imageIndex]!;
     await this.uploads.deleteImage(image.publicId);
     hotel.images.splice(imageIndex, 1);
