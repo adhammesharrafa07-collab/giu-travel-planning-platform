@@ -119,7 +119,12 @@ export class PostsService {
     return post.save();
   }
 
-  async findAll(pagination: PaginationDto, tag?: string, keyword?: string) {
+  async findAll(
+    pagination: PaginationDto,
+    tag?: string,
+    keyword?: string,
+    sort?: 'newest' | 'popular',
+  ) {
     const page = Math.max(1, pagination.page || 1);
     const limit = Math.min(100, Math.max(1, pagination.limit || 10));
 
@@ -134,6 +139,7 @@ export class PostsService {
     }
 
     const normalizedKeyword = keyword?.trim();
+    const sortByPopularity = sort === 'popular' || (sort === undefined && Boolean(normalizedKeyword));
     if (normalizedKeyword) {
       const escapedKeyword = normalizedKeyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const keywordRegex = new RegExp(escapedKeyword, 'i');
@@ -148,6 +154,9 @@ export class PostsService {
         { authorId: { $in: matchingAuthors.map((author) => author._id) } },
       ];
 
+    }
+
+    if (normalizedKeyword || sortByPopularity) {
       const pipeline: PipelineStage[] = [
         { $match: filter },
         { $lookup: { from: this.likeModel.collection.name, localField: '_id', foreignField: 'postId', as: '_likes' } },
@@ -163,7 +172,7 @@ export class PostsService {
           interactionScore: { $add: [{ $size: '$_likes' }, { $size: '$_comments' }] },
           excerpt: { $substrCP: ['$content', 0, 200] },
         } },
-        { $sort: { interactionScore: -1, createdAt: -1 } },
+        { $sort: sortByPopularity ? { interactionScore: -1, createdAt: -1 } : { createdAt: -1 } },
         { $skip: (page - 1) * limit },
         { $limit: limit },
         { $project: { _likes: 0, _comments: 0, content: 0 } },
@@ -656,6 +665,20 @@ export class PostsService {
     await comment.deleteOne();
 
     return { message: 'Comment deleted successfully.' };
+  }
+
+  async hasLiked(postId: string, userId: string): Promise<{ liked: boolean }> {
+    this.validateObjectId(postId, 'post');
+    this.validateObjectId(userId, 'user');
+    await this.findOne(postId);
+    const like = await this.likeModel
+      .findOne({
+        postId: new Types.ObjectId(postId),
+        userId: new Types.ObjectId(userId),
+      })
+      .lean()
+      .exec();
+    return { liked: Boolean(like) };
   }
 
   async likePost(

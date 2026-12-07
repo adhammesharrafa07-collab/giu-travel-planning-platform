@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import './community.css';
 import './account.css';
 import './member2-feedback.css';
 
