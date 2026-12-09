@@ -1,5 +1,7 @@
 'use client';
 
+import { fetchWithSession } from '@/lib/session-fetch';
+
 export type Page<T> = { items: T[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
 export type Hotel = { id?: string; _id?: string; name: string; cityId?: string; countryCode?: string; address?: string; description?: string; starRating?: number; amenities?: string[]; photos?: Array<{ url?: string; imageUrl?: string } | string>; images?: Array<{ imageUrl?: string }>; policies?: { checkInTime?: string; checkOutTime?: string; cancellationPolicy?: string; cancellationRules?: Array<{ hoursBeforeCheckIn: number; refundPercentage: number }> }; checkInTime?: string; checkOutTime?: string; rooms?: Room[]; lowestPrice?: number; availableRoomCount?: number };
 export type Room = { id?: string; _id?: string; roomName?: string; roomType?: string; beds?: number; capacity: number; pricePerNight: number; nightlyPrices?: number[]; totalStayPrice?: number };
@@ -14,7 +16,7 @@ const base = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api
 const demo = process.env.NEXT_PUBLIC_API_MODE !== 'live';
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
-  try { response = await fetch(`${base}${path}`, { ...init, credentials: 'include', headers: { 'Content-Type': 'application/json', ...init.headers } }); }
+  try { response = await fetchWithSession(base, path, { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } }); }
   catch { throw new Error(`Cannot reach the API at ${base}. Start the backend or use demo mode.`); }
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) { const m = data?.message; throw new HotelApiError(Array.isArray(m) ? m.join(' · ') : m || `Request failed (${response.status})`, response.status); }

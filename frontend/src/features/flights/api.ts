@@ -1,11 +1,12 @@
 import { ApiRequestError, demoMode } from '@/lib/api';
+import { fetchWithSession } from '@/lib/session-fetch';
 import { duration, type Airport, type Booking, type Flight, type History, type HoldInput, type Intent, type Pagination, type Payment, type PolicySnapshot, type Quote, type Refund, type Search } from './model';
 import { flightFixtures, fixtureAirports, mockBookings } from './fixtures';
 
 const base = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api').replace(/\/$/, '');
 
 async function request(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
-  const response = await fetch(`${base}${path}`, {
+  const response = await fetchWithSession(base, path, {
     method, credentials: 'include', cache: 'no-store',
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   }).catch(() => { throw new Error('Could not connect to the flight service. Try again.'); });

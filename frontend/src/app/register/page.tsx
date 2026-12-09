@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AccountFrame } from '@/components/account-frame';
 import { api, demoMode } from '@/lib/api';
+import { loginHref, safeReturnTo } from '@/lib/auth';
 
 type Fields = { name?: string; email?: string; password?: string; acceptedTerms?: string };
 
@@ -16,6 +17,11 @@ export default function RegisterPage() {
   const [serverError, setServerError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
+  const [returnTo, setReturnTo] = useState('');
+
+  useEffect(() => {
+    setReturnTo(safeReturnTo(new URLSearchParams(window.location.search).get('returnTo')));
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setServerError(''); setSuccess('');
@@ -38,10 +44,10 @@ export default function RegisterPage() {
     } finally { setBusy(false); }
   }
 
-  return <AccountFrame eyebrow="CREATE YOUR ACCOUNT" title="Start planning." description="Create a traveler account to save your plans and manage your trips." footer={<>Already have an account? <Link href="/login">Sign in</Link></>}>
+  return <AccountFrame eyebrow="CREATE YOUR ACCOUNT" title="Start planning." description="Create a traveler account to save your plans and manage your trips." footer={<>Already have an account? <Link href={loginHref(returnTo)}>Sign in</Link></>}>
     {demoMode && <div className="account-demo-note"><span>✦</span><p><b>Preview mode</b><br />Registration is saved in memory for this browser session.</p></div>}
     {serverError && <div className="account-alert" role="alert">{serverError}</div>}
-    {success && <div className="account-success" role="status">{success} <Link href="/login">Go to sign in →</Link></div>}
+    {success && <div className="account-success" role="status">{success} <Link href={loginHref(returnTo)}>Go to sign in →</Link></div>}
     <form className="account-form" onSubmit={submit} noValidate>
       <label className="account-field">Full name<input autoComplete="name" value={name} onChange={e => setName(e.target.value)} aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'register-name-error' : undefined} placeholder="e.g. Salma Hassan" />{errors.name && <small id="register-name-error" className="field-error">{errors.name}</small>}</label>
       <label className="account-field">Email address<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'register-email-error' : undefined} placeholder="you@example.com" />{errors.email && <small id="register-email-error" className="field-error">{errors.email}</small>}</label>

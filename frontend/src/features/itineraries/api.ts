@@ -1,4 +1,5 @@
 import { api, ApiRequestError, demoMode } from "@/lib/api";
+import { fetchWithSession } from "@/lib/session-fetch";
 import { preview } from "./fixtures";
 import type { Filters, Group, Result, Summary, Trip } from "./model";
 import type { Hotel, Page } from "@/lib/hotels";
@@ -13,7 +14,7 @@ export const tripPath = (id: string) => root + "/" + encodeURIComponent(id);
 export type Mutation = { method: "POST" | "PATCH" | "DELETE"; path: string; body?: object };
 export async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
   const multipart = body instanceof FormData;
-  const response = await fetch(base + path, {
+  const response = await fetchWithSession(base, path, {
     method, credentials: "include", cache: "no-store",
     ...(multipart ? { body } : body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   }).catch(() => { throw new Error("Could not connect to the itinerary service. Try again."); });

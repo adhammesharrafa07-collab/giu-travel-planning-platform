@@ -1,4 +1,5 @@
 import { demoMode } from "@/lib/api";
+import { fetchWithSession } from "@/lib/session-fetch";
 
 export type ProviderAirline = {
   id: string;
@@ -104,7 +105,7 @@ const base = (
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${base}${path}`, {
+    response = await fetchWithSession(base, path, {
       ...init,
       credentials: "include",
       headers: {
@@ -432,7 +433,7 @@ export const providerDashboardApi = {
   exportPassengers: async (id: string) => {
     if (demoMode)
       return "bookingReference,passengerName,cabin,status\nGIU-F8K29D,Mariam Hassan,economy,confirmed\nGIU-F6R10A,Omar Saeed,economy,cancelled\n";
-    const response = await fetch(`${base}/flights/${id}/passengers/export`, {
+    const response = await fetchWithSession(base, `/flights/${id}/passengers/export`, {
       credentials: "include",
     });
     if (!response.ok) throw new Error("Could not export passenger list.");

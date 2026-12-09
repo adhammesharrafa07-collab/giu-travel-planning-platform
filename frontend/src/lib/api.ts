@@ -1,3 +1,5 @@
+import { fetchWithSession } from "@/lib/session-fetch";
+
 export type Account = {
   id?: string;
   _id?: string;
@@ -455,7 +457,7 @@ const demoDeactivatedIds = new Set<string>();
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${base}${path}`, {
+    response = await fetchWithSession(base, path, {
       ...init,
       credentials: "include",
       headers: { "Content-Type": "application/json", ...init.headers },

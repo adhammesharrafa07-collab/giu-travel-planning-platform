@@ -1,4 +1,6 @@
 import { api as platformApi, demoMode, type CurrentUser } from "@/lib/api";
+import { fetchWithSession } from "@/lib/session-fetch";
+import { publicTripsForAuthor } from "@/features/itineraries/fixtures";
 import type { Comment, Page, Post, PostImage, User } from "@/lib/types";
 import { demoComments as commentFixtures, demoPosts as postFixtures } from "./fixtures";
 
@@ -116,15 +118,11 @@ function errorMessage(payload: unknown, fallback: string): string {
   return Array.isArray(message) ? message.join(" · ") : message || fallback;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, canRefresh = true): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const base = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3001/api").replace(/\/$/, "");
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) headers.set("content-type", "application/json");
-  const response = await fetch(base + path, { ...init, headers, credentials: "include", cache: "no-store" });
-  if (response.status === 401 && canRefresh && !path.startsWith("/auth/")) {
-    const refreshed = await fetch(base + "/auth/refresh", { method: "POST", credentials: "include", cache: "no-store" });
-    if (refreshed.ok) return request<T>(path, init, false);
-  }
+  const response = await fetchWithSession(base, path, { ...init, headers });
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) throw new CommunityApiError(errorMessage(payload, "Request failed (" + response.status + ")."), response.status);
   return payload as T;
@@ -188,7 +186,7 @@ async function demoRequest(path: string, init: RequestInit): Promise<unknown> {
     const author = posts[0] && typeof posts[0].authorId !== "string" ? posts[0].authorId : null;
     if (!author) throw new CommunityApiError("Traveler not found.", 404);
     const start = (page - 1) * limit;
-    return { author, posts: { items: posts.slice(start, start + limit), pagination: { page, limit, total: posts.length, totalPages: Math.max(1, Math.ceil(posts.length / limit)) } } };
+    return { author, publicItineraries: publicTripsForAuthor(authorId), posts: { items: posts.slice(start, start + limit), pagination: { page, limit, total: posts.length, totalPages: Math.max(1, Math.ceil(posts.length / limit)) } } };
   }
 
   if (parts[0] === "posts" && parts.length === 1 && method === "POST") {
@@ -287,5 +285,5 @@ export function queryString(values: Record<string, string | number | undefined>)
 
 export async function getPosts(params = ""): Promise<Page<Post>> { return api<Page<Post>>("/posts" + (params ? "?" + params : "")); }
 export async function getPost(id: string): Promise<Post> { return api<Post>("/posts/" + encodeURIComponent(id)); }
-export async function getComments(id: string, page = 1): Promise<Page<Comment>> { return api<Page<Comment>>("/posts/" + encodeURIComponent(id) + "/comments?page=" + page + "&limit=20"); }
+export async function getComments(id: string, page = 1): Promise<Page<Comment>> { return api<Page<Comment>>("/posts/" + encodeURIComponent(id) + "/comments?page=" + page + "&limit=10"); }
 export async function getPostLike(id: string): Promise<boolean> { const result = await api<{ liked: boolean }>("/posts/" + encodeURIComponent(id) + "/like"); return result.liked; }

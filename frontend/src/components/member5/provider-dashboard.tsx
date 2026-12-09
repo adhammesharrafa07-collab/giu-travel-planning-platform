@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type CurrentUser } from "@/lib/api";
 import { isAuthenticationError, loginHref, roleHomePath } from "@/lib/auth";
@@ -46,6 +46,17 @@ const dateText = (value: string) =>
         day: "numeric",
       })
     : "—";
+const DASHBOARD_PAGE_SIZE = 10;
+function useListPagination<T>(items: T[]) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / DASHBOARD_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  return { items: items.slice((currentPage - 1) * DASHBOARD_PAGE_SIZE, currentPage * DASHBOARD_PAGE_SIZE), page: currentPage, totalPages, setPage };
+}
+function PaginationControls({ page, totalPages, onPage }: { page: number; totalPages: number; onPage: (page: number) => void }) {
+  if (totalPages <= 1) return null;
+  return <nav className="p5-pagination" aria-label="Table pages"><button type="button" className="p5-button p5-button-light" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button><span>Page {page} of {totalPages}</span><button type="button" className="p5-button p5-button-light" disabled={page >= totalPages} onClick={() => onPage(page + 1)}>Next</button></nav>;
+}
 const navigation: { id: Tab; label: string; icon: string }[] = [
   { id: "overview", label: "Overview", icon: "◫" },
   { id: "profile", label: "Profile", icon: "⌂" },
@@ -1657,6 +1668,7 @@ function AirlineInventory({
   onCabin: (f: Flight, c: Record<string, unknown>) => void;
   onSchedule: (f: Flight, t: { departure: string; arrival: string }) => void;
 }) {
+  const flightPage = useListPagination(flights);
   const [editing, setEditing] = useState("");
   const [edit, setEdit] = useState({
     class: "business",
@@ -1833,9 +1845,9 @@ function AirlineInventory({
               </tr>
             </thead>
             <tbody>
-              {flights.map((f) => (
-                <>
-                  <tr key={idOf(f)}>
+              {flightPage.items.map((f) => (
+                <Fragment key={idOf(f)}>
+                  <tr>
                     <td>
                       <b>{f.flightNumber || "Flight"}</b>
                       <small>
@@ -2153,7 +2165,7 @@ function AirlineInventory({
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -2164,6 +2176,7 @@ function AirlineInventory({
             </div>
           )}
         </div>
+        <PaginationControls page={flightPage.page} totalPages={flightPage.totalPages} onPage={flightPage.setPage} />
       </section>
     </div>
   );
@@ -2247,6 +2260,8 @@ function HotelInventory({
   setAvailability: (v: typeof availability) => void;
   onAvailability: (e: React.FormEvent) => void;
 }) {
+  const roomPage = useListPagination(rooms);
+  const calendarPage = useListPagination(calendar);
   const [editing, setEditing] = useState("");
   const [edit, setEdit] = useState({
     roomName: "",
@@ -2344,9 +2359,9 @@ function HotelInventory({
               </tr>
             </thead>
             <tbody>
-              {rooms.map((r) => (
-                <>
-                  <tr key={idOf(r)}>
+              {roomPage.items.map((r) => (
+                <Fragment key={idOf(r)}>
+                  <tr>
                     <td>
                       <b>{r.roomName}</b>
                       <small>
@@ -2469,7 +2484,7 @@ function HotelInventory({
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -2479,6 +2494,7 @@ function HotelInventory({
             </div>
           )}
         </div>
+        <PaginationControls page={roomPage.page} totalPages={roomPage.totalPages} onPage={roomPage.setPage} />
       </section>
       <section className="p5-card p5-form">
         <CardHeading
@@ -2511,7 +2527,7 @@ function HotelInventory({
         </div>
         {calendar.length > 0 && (
           <div className="p5-calendar-grid">
-            {calendar.map((s) => (
+            {calendarPage.items.map((s) => (
               <div
                 key={`${s.roomId}-${s.date}`}
                 className={`p5-calendar-cell ${s.status}`}
@@ -2527,6 +2543,7 @@ function HotelInventory({
             ))}
           </div>
         )}
+        <PaginationControls page={calendarPage.page} totalPages={calendarPage.totalPages} onPage={calendarPage.setPage} />
         <form className="p5-block-form" onSubmit={onAvailability}>
           <h3 className="p5-section-label">Block or open a date range</h3>
           <div className="p5-form-grid p5-form-grid-3">
@@ -2606,6 +2623,8 @@ function AirlineBookings({
   onOpen: (f: Flight) => void;
   onExport: (id: string) => void;
 }) {
+  const flightPage = useListPagination(flights);
+  const [passengerPages, setPassengerPages] = useState<Record<string, number>>({});
   return (
     <section className="p5-card p5-table-card">
       <CardHeading
@@ -2616,7 +2635,13 @@ function AirlineBookings({
       {flights.length === 0 ? (
         <div className="p5-empty">No flight bookings to show yet.</div>
       ) : (
-        flights.map((f) => (
+        flightPage.items.map((f) => {
+          const flightId = idOf(f);
+          const passengerRows = bookings[flightId] ?? [];
+          const passengerTotalPages = Math.max(1, Math.ceil(passengerRows.length / DASHBOARD_PAGE_SIZE));
+          const passengerPage = Math.min(passengerPages[flightId] ?? 1, passengerTotalPages);
+          const visiblePassengers = passengerRows.slice((passengerPage - 1) * DASHBOARD_PAGE_SIZE, passengerPage * DASHBOARD_PAGE_SIZE);
+          return (
           <div className="p5-manifest" key={idOf(f)}>
             <div className="p5-manifest-head">
               <div>
@@ -2648,49 +2673,54 @@ function AirlineBookings({
                 </span>
               ))}
             </div>
-            {bookings[idOf(f)]?.length ? (
-              <div className="p5-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Passenger</th>
-                      <th>Booking reference</th>
-                      <th>Cabin</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bookings[idOf(f)].map((b, i) => (
-                      <tr key={String(b._id ?? i)}>
-                        <td>
-                          {String(b.passengerName ?? b.name ?? "Traveler")}
-                        </td>
-                        <td>
-                          {String(b.bookingReference ?? b.reference ?? "—")}
-                        </td>
-                        <td>{String(b.cabinClass ?? b.cabin ?? "—")}</td>
-                        <td>
-                          <span
-                            className={`p5-status ${b.status === "confirmed" ? "green" : "muted"}`}
-                          >
-                            {String(b.status ?? "unknown")}
-                          </span>
-                        </td>
+            {passengerRows.length ? (
+              <>
+                <div className="p5-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Passenger</th>
+                        <th>Booking reference</th>
+                        <th>Cabin</th>
+                        <th>Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {visiblePassengers.map((b, i) => (
+                        <tr key={String(b._id ?? i)}>
+                          <td>
+                            {String(b.passengerName ?? b.name ?? "Traveler")}
+                          </td>
+                          <td>
+                            {String(b.bookingReference ?? b.reference ?? "—")}
+                          </td>
+                          <td>{String(b.cabinClass ?? b.cabin ?? "—")}</td>
+                          <td>
+                            <span
+                              className={`p5-status ${b.status === "confirmed" ? "green" : "muted"}`}
+                            >
+                              {String(b.status ?? "unknown")}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationControls page={passengerPage} totalPages={passengerTotalPages} onPage={(next) => setPassengerPages((current) => ({ ...current, [flightId]: next }))} />
+              </>
             ) : (
               <p className="p5-empty compact">
-                {bookings[idOf(f)]
+                {bookings[flightId]
                   ? "No passenger rows for this flight."
                   : "Load passenger list to view rows."}
               </p>
             )}
           </div>
-        ))
+          );
+        })
       )}
+      <PaginationControls page={flightPage.page} totalPages={flightPage.totalPages} onPage={flightPage.setPage} />
     </section>
   );
 }
@@ -2699,6 +2729,7 @@ function HotelReservations({
 }: {
   reservations: HotelReservation[];
 }) {
+  const [groupPages, setGroupPages] = useState<Record<string, number>>({});
   const groups = [
     {
       title: "Upcoming",
@@ -2729,7 +2760,11 @@ function HotelReservations({
   ];
   return (
     <div className="p5-stack">
-      {groups.map((group) => (
+      {groups.map((group) => {
+        const totalPages = Math.max(1, Math.ceil(group.items.length / DASHBOARD_PAGE_SIZE));
+        const page = Math.min(groupPages[group.title] ?? 1, totalPages);
+        const visibleItems = group.items.slice((page - 1) * DASHBOARD_PAGE_SIZE, page * DASHBOARD_PAGE_SIZE);
+        return (
         <section className="p5-card p5-table-card" key={group.title}>
           <CardHeading
             icon="▣"
@@ -2750,7 +2785,7 @@ function HotelReservations({
                   </tr>
                 </thead>
                 <tbody>
-                  {group.items.map((r, i) => (
+                  {visibleItems.map((r, i) => (
                     <tr key={idOf(r) || i}>
                       <td>
                         <b>{r.bookingReference ?? "Reservation"}</b>
@@ -2792,8 +2827,10 @@ function HotelReservations({
               No {group.title.toLowerCase()} reservations.
             </div>
           )}
+          <PaginationControls page={page} totalPages={totalPages} onPage={(next) => setGroupPages((current) => ({ ...current, [group.title]: next }))} />
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { categories, nextDate, type Activity, type Day, type Entry, type Filters
 const previewDate = nextDate(new Date().toISOString().slice(0, 10), 30);
 const uid = () => crypto.randomUUID();
 let trips: Trip[] = [{
-  _id: "cairo-weekend", ownerId: "preview-author", authorName: "Nour El Din", title: "A weekend in Cairo",
+  _id: "cairo-weekend", ownerId: "u-1001", authorName: "Mariam Hassan", title: "A weekend in Cairo",
   countryCode: "EG", countryCodes: ["EG"], visibility: "public", startDate: previewDate,
   updatedAt: previewDate, clonedFrom: null, originalAuthorId: null, transportCosts: [],
   cityGroups: [{ cityId: "cairo", dayIds: ["cairo-day"], checkIn: previewDate, checkOut: nextDate(previewDate) }],
@@ -16,6 +16,10 @@ let trips: Trip[] = [{
   }],
 }];
 const reports = new Set<string>();
+
+export function publicTripsForAuthor(authorId: string): Trip[] {
+  return structuredClone(trips.filter((trip) => trip.ownerId === authorId && trip.visibility === "public"));
+}
 
 function get(id: string, owner: string | null) {
   const trip = trips.find((record) => record._id === id);
