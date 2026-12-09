@@ -268,7 +268,7 @@ const demoHotelLocations: HotelLocationOption[] = [
     countryName: "Egypt",
   },
 ];
-let demoReservations: HotelReservation[] = [
+const demoReservations: HotelReservation[] = [
   {
     _id: "demo-res-1",
     bookingReference: "GIU-H7K2P9",

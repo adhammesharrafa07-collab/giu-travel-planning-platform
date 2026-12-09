@@ -28,9 +28,9 @@ const demoHotels: Hotel[] = [
   { id: 'demo-cairo', name: 'The Garden Cairo', cityId: 'cairo', countryCode: 'EG', address: 'Garden City, Cairo', description: 'A calm boutique stay close to the Nile and central Cairo.', starRating: 4, amenities: ['wifi', 'pool', 'breakfast'], lowestPrice: 95, policies: { checkInTime: '14:00', checkOutTime: '11:00', cancellationPolicy: 'Free cancellation until 48 hours before check-in.', cancellationRules: [{ hoursBeforeCheckIn: 48, refundPercentage: 100 }, { hoursBeforeCheckIn: 0, refundPercentage: 0 }] }, rooms: [{ id: 'demo-room-a', roomName: 'Garden King', roomType: 'Deluxe', beds: 1, capacity: 2, pricePerNight: 95, totalStayPrice: 190 }, { id: 'demo-room-b', roomName: 'Family Suite', roomType: 'Suite', beds: 2, capacity: 4, pricePerNight: 160, totalStayPrice: 320 }] },
   { id: 'demo-hurghada', name: 'Sea Glass Resort', cityId: 'hurghada', countryCode: 'EG', address: 'Red Sea Coast, Hurghada', description: 'Light-filled resort rooms beside the Red Sea.', starRating: 5, amenities: ['wifi', 'pool', 'beach'], lowestPrice: 140, policies: { checkInTime: '15:00', checkOutTime: '12:00', cancellationPolicy: 'Cancellation terms are shown before booking.' }, rooms: [{ id: 'demo-room-c', roomName: 'Sea View Room', roomType: 'Double', beds: 1, capacity: 3, pricePerNight: 140, totalStayPrice: 280 }] },
 ];
-let demoBookings: HotelBooking[] = [];
+const demoBookings: HotelBooking[] = [];
 let demoReviews: Array<Review & {hotelId?:string}> = [];
-let demoRefunds: HotelRefund[] = [];
+const demoRefunds: HotelRefund[] = [];
 const demoReportedReviewIds = new Set<string>();
 function paramsOf(input: Record<string, string | number | string[] | undefined>) { const q = new URLSearchParams(); Object.entries(input).forEach(([k,v]) => { if (Array.isArray(v)) { if(v.length) q.set(k,v.join(',')); } else if(v !== undefined && v !== '') q.set(k,String(v)); }); return q.toString(); }
 

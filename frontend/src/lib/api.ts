@@ -339,7 +339,7 @@ let demoReports: Report[] = [
     reporterName: "Mona",
   },
 ];
-let demoAudit: AuditEntry[] = [
+const demoAudit: AuditEntry[] = [
   {
     id: "a-14",
     action: "PROVIDER_DEACTIVATED",

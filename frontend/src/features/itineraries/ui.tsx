@@ -122,7 +122,7 @@ function MoneyForm({ initial, currency, label, save, children }: {
     amount: Number(value(data, "amount")), currency: value(data, "currency"), description: value(data, "description"),
   })}>
     {children}<label>Description<input name="description" required defaultValue={initial?.description} /></label>
-    <label>Amount<input name="amount" type="number" min={0} max={9007199254.740991} step="0.000001" required defaultValue={initial?.amount} /></label>
+    <label>Amount<input name="amount" type="number" min={0} max="9007199254.740991" step="0.000001" required defaultValue={initial?.amount} /></label>
     <label>Currency<select name="currency" defaultValue={initial?.currency || currency}>{currencies.map((code) => <option key={code}>{code}</option>)}</select></label>
   </Form>;
 }
@@ -139,7 +139,7 @@ function ActivityForm({ initial, cost, currency, path, save }: { initial?: Trip[
     <label>Name<input required name="name" defaultValue={initial?.title} /></label>
     <label>Description<textarea name="details" defaultValue={initial?.description} /></label>
     <label>Time<input name="time" type="time" defaultValue={initial?.time ?? ""} /></label>
-    <label>Cost (optional)<input name="cost" type="number" min={0} max={9007199254.740991} step="0.000001" defaultValue={cost?.amount} /></label>
+    <label>Cost (optional)<input name="cost" type="number" min={0} max="9007199254.740991" step="0.000001" defaultValue={cost?.amount} /></label>
     <label>Cost currency<select name="currency" defaultValue={cost?.currency ?? currency}>{currencies.map((code) => <option key={code}>{code}</option>)}</select></label>
   </Form>;
 }

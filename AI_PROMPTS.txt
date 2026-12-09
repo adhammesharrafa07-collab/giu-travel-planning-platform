@@ -125,3 +125,11 @@ Related requirements: FLT-02, FLT-11, FLT-12, FLT-15, FLT-17, FLT-19, FLT-21–2
 Prompt: i want you to do and finish member 3's task
 How the output was used: Implemented the traveler flight routes, API integration, demo fixtures, Stripe test checkout, cancellation and refund workflow, duration sorting, and handoff notes based on the frontend team work plan.
 ================================================
+
+Date: 2026-12-09
+Workstream: Frontend verification tooling and submission readiness
+Tool: OpenAI Codex
+Prompt Summary: Continue the final project-readiness review by resolving repository-side blockers and verifying what can be checked locally without production credentials.
+How the output was used: Replaced the removed Next.js `next lint` command with a non-interactive ESLint flat-config setup, added a frontend TypeScript check script, and corrected lint autofix issues plus numeric form bounds. Built the frontend and attempted a live-mode browser check against an isolated local backend fixture. The browser displayed the flight-service connection error because the fixture listener was not reachable; no live Atlas or Stripe credentials were used.
+Verification: Frontend production build passed; frontend TypeScript check passed; ESLint exited successfully with 0 errors and 21 warnings (mostly existing image-optimization and React hook dependency warnings). Live-mode browser check did not pass: `/flights` loaded but could not obtain airports from the isolated fixture. Backend build, unit, e2e, and isolated Member 8 checks remain as previously recorded; external Atlas and Stripe flows remain unverified.
+================================================
