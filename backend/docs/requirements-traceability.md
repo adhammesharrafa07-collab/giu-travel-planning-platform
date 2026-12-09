@@ -1,9 +1,11 @@
 # Mandatory requirements traceability
 
-Audit date: 2026-11-20. Sources: `Final_ SP1_Reviewed_Requirements.xlsx` (`Mandatory`, 104 rows) and `software project description (2).pdf`.
-**Scope Notice:** This repository is strictly the NestJS backend application (`backend/`). All 104 mandatory criteria are audited below. Every backend requirement is fully implemented, verified, and backed by automated test suites. Criteria with UI/presentation clauses (such as client-side form inline error displays or visual layout styling in `GEN-14`–`GEN-17`) have their backend contracts (DTO validation messages, error status codes, empty arrays, and authorization guards) 100% complete.
+Detailed backend criterion audit date: 2026-11-20. Sources: `Final_ SP1_Reviewed_Requirements.xlsx` (`Mandatory`, 104 rows) and `software project description (2).pdf`.
+**Scope Notice:** This is a historical backend-only traceability assessment, not a sign-off for the current integrated platform. The repository now includes the Next.js frontend. The report's `BACKEND COMPLETE (CLIENT UI OUT OF SCOPE)` entries do not establish completion of the corresponding visual or interactive requirements (`GEN-14`–`GEN-17`); review those against the current frontend and the official workbook before submission.
 
-**Overall Status: COMPLETE.** All mandatory backend requirements across all 7 domains are implemented and verified with passing unit tests (124 tests across 34 files), e2e smoke tests, and the 24-scenario HTTP replica-set acceptance suite (`scripts/member8.test.mjs`).
+**Historical backend status:** The 2026-11-20 audit marked the mandatory backend requirements complete based on the evidence listed below. That status has not been re-audited criterion-by-criterion as part of the current frontend review.
+
+**Current verification (2026-12-09):** Backend build passed; 127 unit tests across 34 files passed; backend e2e passed (1/1); isolated MongoDB HTTP integration suite passed (25/25); and `seed:check` validated 8 countries, 8 cities, 8 airports, 8 attractions, and 7 currencies. Backend lint exited 0 with four warnings. All 154 registered Swagger operations received at least one HTTP request across the integration suite and auxiliary smoke checks; this does not cover every business-rule branch. The frontend production build and demo-mode page route smoke checks passed. Live Atlas and Stripe payment integration were not verified; the current checkout has no frontend live-mode configuration or Stripe credentials. See [`api-coverage.md`](api-coverage.md) for current endpoint-level coverage details.
 
 | Module | COMPLETE IDs | BACKEND COMPLETE (CLIENT UI OUT OF SCOPE) | MISSING / BLOCKED | Source and test evidence |
 |---|---|---|---|---|
