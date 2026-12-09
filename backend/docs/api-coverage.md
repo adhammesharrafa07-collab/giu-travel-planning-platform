@@ -4,7 +4,7 @@ Compared against Section 8, “Milestone 1: Required Backend API and DB Setup,�
 
 ## Current verification note (2026-12-09)
 
-The isolated `npm run test:member8` suite passed **25/25 tests**. Its Swagger coverage ledger observed HTTP requests on **146 of 154 registered operations**; eight auxiliary operations had no direct request in that suite: `GET /api/admin/providers`, `GET /api/admin/reference/cities`, `GET /api/admin/reference/countries`, `POST /api/admin/hotels`, `GET /api/posts/:id/like`, `GET /api/flights/airline/:airlineId`, `GET /api/hotels/:id/reference/cities`, and `GET /api/hotels/:id/rooms`. This ledger is integration-test coverage, not proof of live Atlas, Stripe, Cloudinary, mail, or FX provider behavior. The suite uses an isolated MongoDB replica set and local service doubles where configured.
+The isolated `npm run test:member8` suite passed **25/25 tests**. Its Swagger coverage ledger observed HTTP requests on **146 of 154 registered operations**. The other eight operations—`GET /api/admin/providers`, `GET /api/admin/reference/cities`, `GET /api/admin/reference/countries`, `POST /api/admin/hotels`, `GET /api/posts/:id/like`, `GET /api/flights/airline/:airlineId`, `GET /api/hotels/:id/reference/cities`, and `GET /api/hotels/:id/rooms`—were separately called and returned expected success responses against a disposable MongoDB fixture. Across both runs, every registered Swagger operation received at least one HTTP request. This is endpoint-level smoke coverage, not proof of every business-rule path or live Atlas, Stripe, Cloudinary, mail, or FX provider behavior. The suite uses an isolated MongoDB replica set and local service doubles where configured.
 
 ## Runtime Swagger inventory
 
