@@ -14,6 +14,11 @@ export function loginHref(returnTo?: string) {
   return `/login${query.size ? `?${query.toString()}` : ''}`;
 }
 
+export function registerHref(returnTo?: string) {
+  const safePath = safeReturnTo(returnTo);
+  return safePath ? `/register?returnTo=${encodeURIComponent(safePath)}` : "/register";
+}
+
 export function roleHomePath(role?: string) {
   if (role === 'admin') return '/admin';
   if (role === 'airline_moderator') return '/airline';

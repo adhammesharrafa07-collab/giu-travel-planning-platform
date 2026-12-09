@@ -7,6 +7,8 @@
 - `NEXT_PUBLIC_API_MODE=demo` (default) uses typed deterministic fixtures. Mutations live in memory and reset on refresh.
 - `NEXT_PUBLIC_API_MODE=live` sends cookie-authenticated requests to `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:3001/api`). Run the API separately from `backend/`.
 - The frontend includes `credentials: include`; access and refresh tokens stay in secure, httpOnly cookies. Never store credentials or tokens in browser storage.
+- Authenticated API adapters share `src/lib/session-fetch.ts`: a 401 retries once after rotating the httpOnly refresh cookie. Failed refreshes return the original API error so account routes can send the user back to sign in.
+- Restricted traveler actions use a validated local `returnTo`. Keep it through registration and login; after authentication, traveler accounts return to that action and other roles go to their role home.
 - The shell checks `GET /auth/me` and requires `role: admin` as a usability check. The API remains authoritative for every role check and write.
 
 ## Shared conventions
@@ -61,7 +63,7 @@
 | Password     | `PATCH /auth/change-password`      | `{ currentPassword, newPassword }`; new password is 8-72 characters with a letter and a number. The backend clears the cookies after a successful change.                                             |
 | Deactivation | `DELETE /users/me`                 | `{ confirm: true }`; the backend blocks accounts with upcoming confirmed bookings and revokes active sessions.                                                                                        |
 
-Use `/login?returnTo=<internal-path>` when a guest begins a restricted action. After sign-in, return to that destination; reject external or protocol-relative paths. `loginHref()` builds a safe login URL and `safeReturnTo()` validates a destination. Admin sign-in lands at `/admin`, airline moderators at `/airline`, hotel moderators at `/hotel`, and travelers at `/account`. The provider routes currently verify the session and assignment role and serve as landing stubs for Member 5's dashboard integration.
+Use `/login?returnTo=<internal-path>` when a guest begins a restricted action. After sign-in, return to that destination; reject external or protocol-relative paths. `loginHref()` builds a safe login URL and `safeReturnTo()` validates a destination. Admin sign-in lands at `/admin`, airline moderators at `/airline`, hotel moderators at `/hotel`, and travelers at `/account`. The login and registration pages preserve the traveler return path through account creation.
 
 When a private booking or itinerary request fails, render `PrivateResourceFeedback` from `src/components/private-resource-feedback.tsx` with the thrown API error, resource type, and intended return path. It preserves backend 403/404 ownership messages and offers a sign-in return path for 401s. Render `AuthorAttribution` from `src/components/author-attribution.tsx` for comment/review authors; it displays the backend's `Deleted user` attribution consistently after account deactivation.
 

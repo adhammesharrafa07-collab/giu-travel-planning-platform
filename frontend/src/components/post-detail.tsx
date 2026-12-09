@@ -7,6 +7,7 @@ import type { Comment, Page, Post, User } from "@/lib/types";
 import { authorOf, idOf } from "@/lib/types";
 import { ReportDialog } from "@/components/report-dialog";
 import { demoMode } from "@/lib/api";
+import { loginHref } from "@/lib/auth";
 
 export function PostDetail({ initialPost, loadFromClient = false }: { initialPost: Post; loadFromClient?: boolean }) {
   const [post, setPost] = useState(initialPost);
@@ -51,9 +52,23 @@ export function PostDetail({ initialPost, loadFromClient = false }: { initialPos
     return () => { active = false; };
   }, [initialPost, loadFromClient]);
 
-  function loginLink() { return `/login?returnTo=${encodeURIComponent(`/community/${post._id}`)}`; }
+  useEffect(() => {
+    const key = `community-comment-draft:${post._id}`;
+    const savedDraft = sessionStorage.getItem(key);
+    if (savedDraft) {
+      setCommentText(savedDraft);
+      sessionStorage.removeItem(key);
+    }
+  }, [post._id]);
+
+  function loginLink(action: "like" | "comment") {
+    const destination = new URL(`/community/${post._id}`, window.location.origin);
+    destination.searchParams.set("communityAction", action);
+    if (action === "comment") destination.hash = "new-comment";
+    return loginHref(destination.pathname + destination.search + destination.hash);
+  }
   async function toggleLike() {
-    if (!user) { window.location.assign(loginLink()); return; }
+    if (!user) { window.location.assign(loginLink("like")); return; }
     setBusy(true); setError("");
     try {
       const result = await api<{ message: string; likeCount?: number }>(`/posts/${post._id}/like`, { method: liked ? "DELETE" : "POST" });
@@ -63,9 +78,19 @@ export function PostDetail({ initialPost, loadFromClient = false }: { initialPos
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Your like could not be saved."); }
     finally { setBusy(false); }
   }
+  useEffect(() => {
+    if (!user) return;
+    const url = new URL(window.location.href);
+    const action = url.searchParams.get("communityAction");
+    if (!action) return;
+    url.searchParams.delete("communityAction");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    const target = action === "like" ? "like-story" : action === "comment" ? "new-comment" : null;
+    if (target) window.setTimeout(() => document.getElementById(target)?.focus(), 0);
+  }, [user]);
   async function addComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!user) { window.location.assign(loginLink()); return; }
+    if (!user) { window.location.assign(loginLink("comment")); return; }
     const content = commentText.trim(); if (!content || content.length > 500) return;
     setBusy(true); setError("");
     try {
@@ -109,12 +134,12 @@ export function PostDetail({ initialPost, loadFromClient = false }: { initialPos
       {post.images?.[0] && <figure className="story-cover"><img src={post.images[0].imageUrl} alt={`${post.title} travel photo`} /></figure>}
       <div className="story-body">{post.content.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>
       {post.images?.length > 1 && <div className="story-gallery">{post.images.slice(1).map((image) => <img key={image.publicId ?? image.imageUrl} src={image.imageUrl} alt={`${post.title} travel photo`} />)}</div>}
-      <div className="story-reaction-bar"><button type="button" className={liked ? "reaction-button liked" : "reaction-button"} onClick={toggleLike} disabled={busy} aria-pressed={liked}>♡ <span>{liked ? "Liked" : "Like this story"}</span> <b>{post.likeCount ?? 0}</b></button><span>◌ {commentTotal} {commentTotal === 1 ? "comment" : "comments"}</span></div>
+      <div className="story-reaction-bar" id="story-reactions"><button id="like-story" type="button" className={liked ? "reaction-button liked" : "reaction-button"} onClick={toggleLike} disabled={busy} aria-pressed={liked}>♡ <span>{liked ? "Liked" : "Like this story"}</span> <b>{post.likeCount ?? 0}</b></button><span>◌ {commentTotal} {commentTotal === 1 ? "comment" : "comments"}</span></div>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
     </article>
     <section className="comments-panel" aria-labelledby="comments-title">
       <div className="comments-heading"><div><p className="eyebrow">Join the conversation</p><h2 id="comments-title">Notes from the road <span>{commentTotal}</span></h2></div></div>
-      <form className="comment-compose" onSubmit={addComment}><div className="avatar">{user?.name?.slice(0, 1) ?? "✳"}</div><label className="sr-only" htmlFor="new-comment">Write a comment</label><textarea id="new-comment" value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={500} placeholder={user ? "Add a helpful note or a question…" : "Sign in to leave a note…"} /><div className="compose-bottom"><span>{commentText.length}/500</span>{user ? <button className="button button-dark" disabled={busy || !commentText.trim()}>Post note</button> : <Link className="button button-dark" href={loginLink()}>Sign in to comment</Link>}</div></form>
+      <form className="comment-compose" onSubmit={addComment}><div className="avatar">{user?.name?.slice(0, 1) ?? "✳"}</div><label className="sr-only" htmlFor="new-comment">Write a comment</label><textarea id="new-comment" value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={500} placeholder={user ? "Add a helpful note or a question…" : "Sign in to leave a note…"} /><div className="compose-bottom"><span>{commentText.length}/500</span>{user ? <button className="button button-dark" disabled={busy || !commentText.trim()}>Post note</button> : <Link className="button button-dark" href={loginLink("comment")} onClick={() => { if (commentText.trim()) sessionStorage.setItem(`community-comment-draft:${post._id}`, commentText); }}>Sign in to comment</Link>}</div></form>
       <div className="comment-list" aria-live="polite">{comments?.items.map((comment) => {
         const commentAuthor = authorOf(comment.authorId);
         const isOwner = !!user && idOf(comment.authorId) === user.id;

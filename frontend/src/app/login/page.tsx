@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { AccountFrame } from '@/components/account-frame';
 import { api, demoMode, type CurrentUser } from '@/lib/api';
-import { roleHomePath, safeReturnTo } from '@/lib/auth';
+import { registerHref, roleHomePath, safeReturnTo } from '@/lib/auth';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -29,7 +29,11 @@ export default function LoginPage() {
     try {
       const result = await api.loginAccount(email.trim(), password);
       const user = (result as { user?: CurrentUser }).user;
-      const destination = user?.mustChangePassword ? '/account?password=required' : returnTo || roleHomePath(user?.role);
+      const destination = user?.mustChangePassword
+        ? '/account?password=required'
+        : user?.role === 'tourist' && returnTo
+          ? returnTo
+          : roleHomePath(user?.role);
       router.replace(destination);
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
@@ -41,7 +45,7 @@ export default function LoginPage() {
     } finally { setBusy(false); }
   }
 
-  return <AccountFrame eyebrow="WELCOME BACK" title="Good to see you." description="Sign in to pick up your travel plans and account details." footer={<>New to GIU Travel? <Link href="/register">Create an account</Link></>}>
+  return <AccountFrame eyebrow="WELCOME BACK" title="Good to see you." description="Sign in to pick up your travel plans and account details." footer={<>New to GIU Travel? <Link href={registerHref(returnTo)}>Create an account</Link></>}>
     {notice && <div className="account-notice" role="status">{notice}</div>}
     {demoMode && <div className="account-demo-note"><span>✦</span><p><b>Preview sign-ins</b><br />Use <code>mariam.hassan@example.com</code>, <code>admin@giu.edu.eg</code>, or <code>omar.nabil@example.com</code> / <code>youssef.adel@example.com</code>. Enter any password to preview a role.</p></div>}
     {error && <div className="account-alert" role="alert"><b>Sign-in unsuccessful</b><span>{error}</span></div>}

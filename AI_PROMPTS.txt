@@ -1,6 +1,15 @@
 AI usage log
 
 ================================================
+Date: 2026-12-09
+Student: Menna mohamed
+Member: Member 2 – Accounts, sessions, and frontend integration gaps
+Tool: OpenAI Codex
+Related requirements: ACC-04, ACC-06, ACC-09, ACC-10, ACC-11, ACC-12, ACC-19, BLG-01–BLG-12, FLT-29, HTL-22, GEN-03–GEN-05, GEN-14–GEN-17
+Prompt Summary: Complete the remaining Member 2 frontend work and close project-wide frontend integration gaps, then open a pull request to develop for leader review.
+How the output was used: Completed account/session integration and guest-to-sign-in navigation; added session-aware flight navigation, public author itineraries, community/report handling, and pagination/error-state fixes in personal stories and provider dashboards. The work is in PR #31 for team review.
+Verification: Frontend production build passed. Backend production build passed; all 127 unit tests across 34 files, the e2e test (1/1), and the isolated MongoDB HTTP suite (25/25) passed; reference-data dry-run validated 8 countries, 8 cities, 8 airports, 8 attractions, and 7 currencies. Backend lint exited 0 with four warnings. Browser route smoke checks in demo mode reported no console or runtime errors. The integration suite observed requests on 146 of 154 Swagger operations, and the other 8 auxiliary operations each returned expected success responses in a separate isolated-database HTTP smoke check. Frontend lint remains unconfigured and opens an interactive ESLint setup prompt. Live Atlas/Stripe payment integration was not verified because the current local configuration lacks Stripe credentials and frontend live-mode settings. The student must review and understand all submitted code.
+================================================
 Date: 2026-12-07
 Workstream: Frontend Member 5 – Airline and Hotel Moderator Dashboards
 Tool: OpenAI Codex
@@ -115,4 +124,12 @@ Tool: ChatGPT Codex
 Related requirements: FLT-02, FLT-11, FLT-12, FLT-15, FLT-17, FLT-19, FLT-21–26, FLT-30, PAY-01–04, GEN-06, GEN-11–12
 Prompt: i want you to do and finish member 3's task
 How the output was used: Implemented the traveler flight routes, API integration, demo fixtures, Stripe test checkout, cancellation and refund workflow, duration sorting, and handoff notes based on the frontend team work plan.
+================================================
+
+Date: 2026-12-09
+Workstream: Frontend verification tooling and submission readiness
+Tool: OpenAI Codex
+Prompt Summary: Continue the final project-readiness review by resolving repository-side blockers and verifying what can be checked locally without production credentials.
+How the output was used: Replaced the removed Next.js `next lint` command with a non-interactive ESLint flat-config setup, added a frontend TypeScript check script, and corrected lint autofix issues plus numeric form bounds. Built the frontend and attempted a live-mode browser check against an isolated local backend fixture. The browser displayed the flight-service connection error because the fixture listener was not reachable; no live Atlas or Stripe credentials were used.
+Verification: Frontend production build passed; frontend TypeScript check passed; ESLint exited successfully with 0 errors and 21 warnings (mostly existing image-optimization and React hook dependency warnings). Live-mode browser check did not pass: `/flights` loaded but could not obtain airports from the isolated fixture. Backend build, unit, e2e, and isolated Member 8 checks remain as previously recorded; external Atlas and Stripe flows remain unverified.
 ================================================

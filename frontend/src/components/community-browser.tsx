@@ -10,7 +10,7 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
   const [data, setData] = useState(initial);
   const [q, setQ] = useState("");
   const [tag, setTag] = useState(initialTag);
-  const [sort, setSort] = useState("newest");
+  const [sort, setSort] = useState("popular");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -20,7 +20,7 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
     const timer = window.setTimeout(async () => {
       setLoading(true); setError("");
       try {
-        const query = queryString({ page, limit: 12, q, tag, sort });
+        const query = queryString({ page, limit: 10, q, tag, sort });
         setData(await getPosts(query));
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "Could not load posts.");
@@ -32,11 +32,11 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
   return <section className="feed-section" aria-labelledby="feed-heading">
     <div className="section-heading">
       <div><p className="eyebrow">From the community</p><h2 id="feed-heading">Good stories travel.</h2></div>
-      <label className="sort-control">Sort by <select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1); }}><option value="newest">Newest</option><option value="popular">Most talked about</option></select></label>
+      <label className="sort-control">Sort by <select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1); }}><option value="popular">Most talked about</option><option value="newest">Newest</option></select></label>
     </div>
     <div className="filter-row">
       <label className="search-box"><span className="sr-only">Search titles, stories, tags, or authors</span><span aria-hidden="true">⌕</span><input value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="Search stories, places, people…" /></label>
-      <label className="tag-filter"><span className="sr-only">Filter by tag</span><select value={tag} onChange={(event) => { setTag(event.target.value); setPage(1); }}><option value="">All tags</option>{popularTags.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+      <label className="tag-filter"><span className="sr-only">Filter by tag</span><input list="community-tag-options" value={tag} onChange={(event) => { setTag(event.target.value.replace(/^#/, "")); setPage(1); }} placeholder="Filter by tag" /><datalist id="community-tag-options">{popularTags.map((item) => <option key={item} value={item} />)}</datalist></label>
     </div>
     {popularTags.length > 0 && <div className="tag-chips" aria-label="Popular tags">{popularTags.map((item) => <button type="button" className={tag === item ? "tag-chip active" : "tag-chip"} key={item} onClick={() => { setTag(tag === item ? "" : item); setPage(1); }}>#{item}</button>)}</div>}
     {error && <div className="notice notice-error" role="alert">{error} <button className="text-button" onClick={() => setPage((value) => value)}>Try again</button></div>}
@@ -53,7 +53,7 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
             <span className="read-mark">↗</span>
           </Link>
           <div className="card-content">
-            <div className="card-meta"><time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time><span>·</span><span>{post.tags?.[0] ? `#${post.tags[0]}` : "Field notes"}</span></div>
+            <div className="card-meta"><time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time><span>·</span>{post.tags?.[0] ? <Link href={`/community?tag=${encodeURIComponent(post.tags[0])}`}>#{post.tags[0]}</Link> : <span>Field notes</span>}</div>
             <h3><Link href={`/community/${post._id}`}>{post.title}</Link></h3>
             <p className="card-excerpt">{excerpt.slice(0, 155)}{excerpt.length > 155 ? "…" : ""}</p>
             <div className="card-footer"><Link className="author-link" href={id ? `/authors/${id}` : "#"}><span className="avatar">{author?.name?.slice(0, 1) ?? "T"}</span><span>{author?.name ?? "Former traveler"}</span></Link><div className="card-stats"><span title="Likes">♡ {post.likeCount ?? 0}</span><span title="Comments">◌ {post.commentCount ?? 0}</span></div></div>

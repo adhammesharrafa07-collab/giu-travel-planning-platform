@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, getCurrentUser } from "@/features/community/api";
+import { loginHref } from "@/lib/auth";
 
 const reasons = [
   ["spam", "Spam or misleading"],
@@ -17,13 +18,35 @@ export function ReportDialog({ targetType, targetId, label = "Report" }: { targe
   const [description, setDescription] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("communityAction") !== "report" ||
+      url.searchParams.get("communityTargetType") !== targetType ||
+      url.searchParams.get("communityTargetId") !== targetId) return;
+    void getCurrentUser().then(() => {
+      url.searchParams.delete("communityAction");
+      url.searchParams.delete("communityTargetType");
+      url.searchParams.delete("communityTargetId");
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+      setMessage("You’re signed in. Finish describing the report below.");
+      setOpen(true);
+    }).catch(() => undefined);
+  }, [targetId, targetType]);
+
+  function loginToReport() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("communityAction", "report");
+    url.searchParams.set("communityTargetType", targetType);
+    url.searchParams.set("communityTargetId", targetId);
+    window.location.assign(loginHref(url.pathname + url.search + url.hash));
+  }
+
   async function openDialog() {
     setMessage("");
     try { await getCurrentUser(); setOpen(true); }
     catch (error) {
       if ((error as { status?: number }).status === 401 || /authentication required|session may have expired/i.test(error instanceof Error ? error.message : "")) {
-        const returnTo = window.location.pathname + window.location.search;
-        window.location.assign("/login?returnTo=" + encodeURIComponent(returnTo));
+        loginToReport();
       } else { setMessage(error instanceof Error ? error.message : "Could not open the report form."); setOpen(true); }
     }
   }
@@ -34,8 +57,7 @@ export function ReportDialog({ targetType, targetId, label = "Report" }: { targe
       setMessage("Thanks. Your report was sent to the moderation team."); setDescription("");
     } catch (error) {
       if ((error as { status?: number }).status === 401) {
-        const returnTo = window.location.pathname + window.location.search;
-        window.location.assign("/login?returnTo=" + encodeURIComponent(returnTo));
+        loginToReport();
       } else setMessage(error instanceof Error ? error.message : "Could not submit the report.");
     }
     finally { setBusy(false); }

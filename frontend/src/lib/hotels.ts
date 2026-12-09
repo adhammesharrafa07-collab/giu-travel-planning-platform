@@ -1,5 +1,7 @@
 'use client';
 
+import { fetchWithSession } from '@/lib/session-fetch';
+
 export type Page<T> = { items: T[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
 export type Hotel = { id?: string; _id?: string; name: string; cityId?: string; countryCode?: string; address?: string; description?: string; starRating?: number; amenities?: string[]; photos?: Array<{ url?: string; imageUrl?: string } | string>; images?: Array<{ imageUrl?: string }>; policies?: { checkInTime?: string; checkOutTime?: string; cancellationPolicy?: string; cancellationRules?: Array<{ hoursBeforeCheckIn: number; refundPercentage: number }> }; checkInTime?: string; checkOutTime?: string; rooms?: Room[]; lowestPrice?: number; availableRoomCount?: number };
 export type Room = { id?: string; _id?: string; roomName?: string; roomType?: string; beds?: number; capacity: number; pricePerNight: number; nightlyPrices?: number[]; totalStayPrice?: number };
@@ -14,7 +16,7 @@ const base = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api
 const demo = process.env.NEXT_PUBLIC_API_MODE !== 'live';
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
-  try { response = await fetch(`${base}${path}`, { ...init, credentials: 'include', headers: { 'Content-Type': 'application/json', ...init.headers } }); }
+  try { response = await fetchWithSession(base, path, { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } }); }
   catch { throw new Error(`Cannot reach the API at ${base}. Start the backend or use demo mode.`); }
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) { const m = data?.message; throw new HotelApiError(Array.isArray(m) ? m.join(' · ') : m || `Request failed (${response.status})`, response.status); }
@@ -26,9 +28,9 @@ const demoHotels: Hotel[] = [
   { id: 'demo-cairo', name: 'The Garden Cairo', cityId: 'cairo', countryCode: 'EG', address: 'Garden City, Cairo', description: 'A calm boutique stay close to the Nile and central Cairo.', starRating: 4, amenities: ['wifi', 'pool', 'breakfast'], lowestPrice: 95, policies: { checkInTime: '14:00', checkOutTime: '11:00', cancellationPolicy: 'Free cancellation until 48 hours before check-in.', cancellationRules: [{ hoursBeforeCheckIn: 48, refundPercentage: 100 }, { hoursBeforeCheckIn: 0, refundPercentage: 0 }] }, rooms: [{ id: 'demo-room-a', roomName: 'Garden King', roomType: 'Deluxe', beds: 1, capacity: 2, pricePerNight: 95, totalStayPrice: 190 }, { id: 'demo-room-b', roomName: 'Family Suite', roomType: 'Suite', beds: 2, capacity: 4, pricePerNight: 160, totalStayPrice: 320 }] },
   { id: 'demo-hurghada', name: 'Sea Glass Resort', cityId: 'hurghada', countryCode: 'EG', address: 'Red Sea Coast, Hurghada', description: 'Light-filled resort rooms beside the Red Sea.', starRating: 5, amenities: ['wifi', 'pool', 'beach'], lowestPrice: 140, policies: { checkInTime: '15:00', checkOutTime: '12:00', cancellationPolicy: 'Cancellation terms are shown before booking.' }, rooms: [{ id: 'demo-room-c', roomName: 'Sea View Room', roomType: 'Double', beds: 1, capacity: 3, pricePerNight: 140, totalStayPrice: 280 }] },
 ];
-let demoBookings: HotelBooking[] = [];
+const demoBookings: HotelBooking[] = [];
 let demoReviews: Array<Review & {hotelId?:string}> = [];
-let demoRefunds: HotelRefund[] = [];
+const demoRefunds: HotelRefund[] = [];
 const demoReportedReviewIds = new Set<string>();
 function paramsOf(input: Record<string, string | number | string[] | undefined>) { const q = new URLSearchParams(); Object.entries(input).forEach(([k,v]) => { if (Array.isArray(v)) { if(v.length) q.set(k,v.join(',')); } else if(v !== undefined && v !== '') q.set(k,String(v)); }); return q.toString(); }
 
