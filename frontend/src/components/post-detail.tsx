@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { api, getComments, getCurrentUser, getPost, getPostLike } from "@/features/community/api";
 import type { Comment, Page, Post, User } from "@/lib/types";
 import { authorOf, idOf } from "@/lib/types";
@@ -131,9 +132,9 @@ export function PostDetail({ initialPost, loadFromClient = false }: { initialPos
         <h1>{post.title}</h1>
         <div className="story-byline"><Link href={authorId ? `/authors/${authorId}` : "#"} className="author-link"><span className="avatar avatar-large">{author?.name?.slice(0, 1) ?? "T"}</span><span><b>{author?.name ?? "Former traveler"}</b><small>Traveler · {new Date(post.createdAt).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}</small></span></Link><ReportDialog targetType="post" targetId={post._id} label="Report story" /></div>
       </header>
-      {post.images?.[0] && <figure className="story-cover"><img src={post.images[0].imageUrl} alt={`${post.title} travel photo`} /></figure>}
+      {post.images?.[0] && <figure className="story-cover"><Image src={post.images[0].imageUrl} width={1600} height={1000} unoptimized alt={`${post.title} travel photo`} /></figure>}
       <div className="story-body">{post.content.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>
-      {post.images?.length > 1 && <div className="story-gallery">{post.images.slice(1).map((image) => <img key={image.publicId ?? image.imageUrl} src={image.imageUrl} alt={`${post.title} travel photo`} />)}</div>}
+      {post.images?.length > 1 && <div className="story-gallery">{post.images.slice(1).map((image) => <Image key={image.publicId ?? image.imageUrl} src={image.imageUrl} width={800} height={600} unoptimized alt={`${post.title} travel photo`} />)}</div>}
       <div className="story-reaction-bar" id="story-reactions"><button id="like-story" type="button" className={liked ? "reaction-button liked" : "reaction-button"} onClick={toggleLike} disabled={busy} aria-pressed={liked}>♡ <span>{liked ? "Liked" : "Like this story"}</span> <b>{post.likeCount ?? 0}</b></button><span>◌ {commentTotal} {commentTotal === 1 ? "comment" : "comments"}</span></div>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
     </article>

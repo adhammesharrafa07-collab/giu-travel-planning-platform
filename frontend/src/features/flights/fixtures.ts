@@ -1,5 +1,5 @@
 import { api, ApiRequestError } from '@/lib/api';
-import { isBookable, type Airport, type Booking, type Flight, type Group, type History, type HoldInput, type PolicySnapshot, type Refund } from './model';
+import { isBookable, type Airport, type Booking, type ChangeQuote, type FlightChangeIntent, type Flight, type Group, type History, type HoldInput, type PolicySnapshot, type Refund } from './model';
 
 export const fixtureAirports: Airport[] = [
   { _id: 'CAI', code: 'CAI', name: 'Cairo International Airport', city: 'Cairo', country: 'Egypt', timeZone: 'Africa/Cairo' },
@@ -8,13 +8,15 @@ export const fixtureAirports: Airport[] = [
 ];
 
 export function flightFixtures(date: string): Flight[] {
+  const parsedDate = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return [];
   return fixtureAirports.flatMap((origin) => fixtureAirports.filter((airport) => airport !== origin)
     .flatMap((destination) => [8, 15, 19].map((hour, index) => {
       const departure = new Date(`${date}T${String(hour).padStart(2, '0')}:00:00Z`);
       const arrival = new Date(+departure + (240 + 30 * (2 - index)) * 60_000);
       return {
         _id: `${date}-${origin.code}-${destination.code}-${hour}`, flightNumber: `GT ${208 + index}`,
-        departureTime: departure.toISOString(), arrivalTime: arrival.toISOString(),
+        departureTime: departure.toISOString(), departureLocalDate: date, arrivalTime: arrival.toISOString(),
         originAirportId: origin, destinationAirportId: destination,
         status: 'scheduled',
         airlineId: {
@@ -23,8 +25,8 @@ export function flightFixtures(date: string): Flight[] {
           cancellationPolicy: { rules: [{ hoursBeforeDeparture: 48, refundPercentage: 80 }, { hoursBeforeDeparture: 4, refundPercentage: 30 }] },
         },
         cabins: [
-          { class: 'economy', price: 180 + index * 35, currency: 'USD', availableSeats: 20, freeBaggageCount: 1, maxWeightKgPerBag: 23 },
-          { class: 'business', price: 410 + index * 50, currency: 'USD', availableSeats: 4, freeBaggageCount: 2, maxWeightKgPerBag: 32 },
+          { class: 'economy', capacity: 20, price: 180 + index * 35, currency: 'USD', availableSeats: 20, freeBaggageCount: 1, maxWeightKgPerBag: 23 },
+          { class: 'business', capacity: 4, price: 410 + index * 50, currency: 'USD', availableSeats: 4, freeBaggageCount: 2, maxWeightKgPerBag: 32 },
         ],
       };
     })));
@@ -103,6 +105,34 @@ export const mockBookings = {
     if (booking.status !== 'confirmed' || !(hours > 0)) throw new Error('This booking can no longer be cancelled.');
     const percentage = hours >= 48 ? 80 : hours >= 4 ? 30 : 0;
     return { amount: Math.round(booking.totalPrice * percentage) / 100, currency: booking.currency };
+  },
+  async quoteChange(id: string, legIndex: number, newFlightId: string): Promise<ChangeQuote> {
+    const { booking } = await entry(id);
+    const oldLeg = booking.legs[legIndex];
+    if (booking.status !== 'confirmed' || !oldLeg?.flightId || booking.legs.some((leg) => !leg.flightId || Date.parse(leg.flightId.departureTime) <= Date.now())) throw new Error('Only an upcoming confirmed flight can be changed.');
+    const replacement = flightFixtures(newFlightId.slice(0, 10)).find((flight) => flight._id === newFlightId);
+    if (!replacement || !isBookable(replacement) || replacement._id === oldLeg.flightId._id
+      || replacement.originAirportId._id !== oldLeg.flightId.originAirportId._id
+      || replacement.destinationAirportId._id !== oldLeg.flightId.destinationAirportId._id) throw new Error('Choose an available flight on the same route.');
+    const cabin = replacement.cabins.find((item) => item.class === oldLeg.cabinClass);
+    if (!cabin || cabin.availableSeats < oldLeg.seatCount) throw new Error('Replacement flight has no seats in the booked cabin.');
+    const fullFarePassengers = booking.passengers.filter((passenger) => passenger.passengerType !== 'infant').length;
+    const infants = booking.passengers.length - fullFarePassengers;
+    const baggageFee = booking.passengers.reduce((sum, passenger) => sum + passenger.extraBagWeightsKg.length * replacement.airlineId.baggagePolicy!.extraBagPrice, 0);
+    const oldLegPrice = oldLeg.unitPrice * (fullFarePassengers + infants * 0.1) + oldLeg.baggageFee;
+    const newLegPrice = cabin.price * (fullFarePassengers + infants * 0.1) + baggageFee;
+    const newTotal = Math.round((booking.totalPrice - oldLegPrice + newLegPrice) * 100) / 100;
+    return { bookingId: id, legIndex, flight: replacement, cabinClass: oldLeg.cabinClass, oldTotal: booking.totalPrice, newTotal, difference: Math.round((newTotal - booking.totalPrice) * 100) / 100, currency: booking.currency };
+  },
+  async confirmChange(id: string, legIndex: number, newFlightId: string): Promise<FlightChangeIntent> {
+    const quote = await mockBookings.quoteChange(id, legIndex, newFlightId);
+    const { booking } = await entry(id);
+    const oldLeg = booking.legs[legIndex]!;
+    const cabin = quote.flight.cabins.find((item) => item.class === oldLeg.cabinClass)!;
+    const baggageFee = booking.passengers.reduce((sum, passenger) => sum + passenger.extraBagWeightsKg.length * quote.flight.airlineId.baggagePolicy!.extraBagPrice, 0);
+    booking.legs[legIndex] = { ...oldLeg, flightId: quote.flight, unitPrice: cabin.price, baggageFee };
+    booking.totalPrice = quote.newTotal;
+    return { change: { _id: `demo-change-${Date.now()}`, status: 'applied' }, clientSecret: null, refunds: quote.difference < 0 ? [{ _id: `demo-refund-${Date.now()}`, bookingId: id, amount: Math.abs(quote.difference), currency: quote.currency, status: 'succeeded' }] : [] };
   },
   async cancel(id: string, amount: number) {
     const quote = await mockBookings.quote(id);

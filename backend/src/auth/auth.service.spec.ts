@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { AuthService } from './auth.service.js';
 import { UsersService } from '../users/users.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { UnauthorizedException, ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
@@ -13,6 +14,7 @@ describe('AuthService', () => {
   let service: AuthService;
   let usersService: Record<string, ReturnType<typeof vi.fn>>;
   let jwtService: Record<string, ReturnType<typeof vi.fn>>;
+  let mailService: { isConfigured: ReturnType<typeof vi.fn>; sendVerification: ReturnType<typeof vi.fn> };
   const userId = '507f1f77bcf86cd799439011';
   const sessionId = 'session-123';
 
@@ -43,11 +45,13 @@ describe('AuthService', () => {
     jwtService = {
       signAsync: vi.fn(), verifyAsync: vi.fn(),
     };
+    mailService = { isConfigured: vi.fn().mockReturnValue(true), sendVerification: vi.fn().mockResolvedValue(undefined) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
         { provide: UsersService, useValue: usersService },
         { provide: JwtService, useValue: jwtService },
+        { provide: MailService, useValue: mailService },
       ],
     }).compile();
 
@@ -88,6 +92,28 @@ describe('AuthService', () => {
     await expect(service.register({
       name: 'Test User', email: 'user@example.com', password: 'Password1', acceptedTerms: true,
     })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('sends verification mail to the frontend verification page', async () => {
+    const previousEnabled = process.env.EMAIL_VERIFICATION_ENABLED;
+    const previousFrontend = process.env.FRONTEND_URL;
+    process.env.EMAIL_VERIFICATION_ENABLED = 'true';
+    process.env.FRONTEND_URL = 'https://travel.example.test/';
+    const user = createUser({ toObject: () => ({ _id: userId, email: 'user@example.com', password: 'stored-hash', emailVerified: false }) });
+    usersService.findByEmail.mockResolvedValue(null);
+    usersService.create.mockResolvedValue(user);
+    vi.mocked(bcrypt.hash).mockResolvedValue('hashed-password' as never);
+    try {
+      await service.register({ name: 'Test User', email: 'user@example.com', password: 'Password1', acceptedTerms: true });
+      expect(mailService.sendVerification).toHaveBeenCalledWith(
+        'user@example.com', expect.stringMatching(/^https:\/\/travel\.example\.test\/verify-email\?token=[a-f\d]+$/),
+      );
+    } finally {
+      if (previousEnabled === undefined) delete process.env.EMAIL_VERIFICATION_ENABLED;
+      else process.env.EMAIL_VERIFICATION_ENABLED = previousEnabled;
+      if (previousFrontend === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previousFrontend;
+    }
   });
 
   it('returns the same generic error for an unknown email', async () => {

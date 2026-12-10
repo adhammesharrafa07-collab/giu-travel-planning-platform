@@ -34,8 +34,8 @@ export default function RegisterPage() {
     if (Object.keys(next).length) return;
     setBusy(true);
     try {
-      await api.registerAccount({ name: name.trim(), email: email.trim(), password, acceptedTerms: true });
-      setSuccess('Your account is ready. Sign in to continue.'); setPassword('');
+      const result = await api.registerAccount({ name: name.trim(), email: email.trim(), password, acceptedTerms: true });
+      setSuccess(result.emailVerified === false ? 'Your account was created. Check your email for a verification link before signing in.' : 'Your account is ready. Sign in to continue.'); setPassword('');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'We could not create your account. Try again.';
       if (/email is already registered|email.*already/i.test(message)) setErrors({ email: 'An account already uses this email. Sign in or use another address.' });

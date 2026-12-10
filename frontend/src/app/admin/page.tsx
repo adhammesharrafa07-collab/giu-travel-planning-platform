@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, demoMode, type Account, type AuditEntry, type Booking, type Notice, type Provider, type Report, type ReferenceCity } from '@/lib/api';
+import { api, demoMode, type Account, type AuditEntry, type Booking, type Notice, type Provider, type ProviderAnalytics, type Report, type ReferenceCity } from '@/lib/api';
 import { ConfirmationDialog, EmptyState, ImageUploadGuidance, Pagination, StatusBadge as Status } from '@/components/admin-ui';
 
 type Section = 'overview' | 'accounts' | 'providers' | 'bookings' | 'reports' | 'audit';
@@ -25,6 +25,11 @@ export default function AdminPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [providerAnalytics, setProviderAnalytics] = useState<ProviderAnalytics>();
+  const [providerAnalyticsLoading, setProviderAnalyticsLoading] = useState(false);
+  const [providerAnalyticsError, setProviderAnalyticsError] = useState('');
+  const [analyticsFrom, setAnalyticsFrom] = useState('');
+  const [analyticsTo, setAnalyticsTo] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [currentUser, setCurrentUser] = useState<{ name?: string; email?: string } | null>(null);
@@ -72,6 +77,11 @@ export default function AdminPage() {
   const [modal, setModal] = useState<'provider' | 'moderator' | null>(null);
   const [pendingAction, setPendingAction] = useState<{ label: string; run: () => Promise<void> } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const handleAdminSessionExpired = useCallback(() => {
+    setModal(null);
+    setNeedsLogin(true);
+    setError('Your administrator session expired. Sign in again to continue.');
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true); setError('');
@@ -90,6 +100,22 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (section !== 'overview') return;
+    if (analyticsFrom && analyticsTo && analyticsFrom > analyticsTo) {
+      setProviderAnalyticsError('Start date must be on or before the end date.');
+      setProviderAnalytics(undefined);
+      return;
+    }
+    let current = true;
+    setProviderAnalyticsLoading(true);
+    setProviderAnalyticsError('');
+    void api.providerAnalytics({ from: analyticsFrom || undefined, to: analyticsTo || undefined })
+      .then(result => { if (current) setProviderAnalytics(result); })
+      .catch(error => { if (current) setProviderAnalyticsError(error instanceof Error ? error.message : 'Could not load provider analytics.'); })
+      .finally(() => { if (current) setProviderAnalyticsLoading(false); });
+    return () => { current = false; };
+  }, [section, analyticsFrom, analyticsTo]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), toast.includes('temporary password:') ? 15000 : 3500); return () => window.clearTimeout(timer); }, [toast]);
 
   useEffect(() => {
@@ -179,7 +205,7 @@ export default function AdminPage() {
         {needsLogin ? <AdminSignIn email={loginEmail} setEmail={setLoginEmail} password={loginPassword} setPassword={setLoginPassword} busy={loginBusy} onSubmit={async (e) => { e.preventDefault(); setLoginBusy(true); setError(''); try { await api.login(loginEmail, loginPassword); setNeedsLogin(false); setLoginPassword(''); await refresh(); } catch (err) { setError(err instanceof Error ? err.message : 'Sign in failed.'); } finally { setLoginBusy(false); } }} error={error} /> : error && <div className="alert alert-error"><span>!</span><div><b>Workspace could not load</b><p>{error}</p><button onClick={() => void refresh()}>Try again</button></div></div>}
         {loading && !accounts.length && <div className="loading-state"><span className="spinner"/>Loading workspace…</div>}
         {!error && <>
-          {section === 'overview' && <Overview accounts={accounts} providers={providers} bookings={bookings} accountsTotal={demoMode?accounts.length:accountsTotal} providersTotal={demoMode?providers.length:providersTotal} bookingsTotal={demoMode?bookings.length:bookingsTotal} pendingReports={pendingReports} activeAccounts={activeAccounts} activeProviders={activeProviders} audit={audit} setSection={setSection} />}
+          {section === 'overview' && <Overview accountsTotal={demoMode?accounts.length:accountsTotal} providersTotal={demoMode?providers.length:providersTotal} bookingsTotal={demoMode?bookings.length:bookingsTotal} pendingReports={pendingReports} activeAccounts={activeAccounts} activeProviders={activeProviders} audit={audit} setSection={setSection} analytics={providerAnalytics} analyticsLoading={providerAnalyticsLoading} analyticsError={providerAnalyticsError} analyticsFrom={analyticsFrom} analyticsTo={analyticsTo} setAnalyticsFrom={setAnalyticsFrom} setAnalyticsTo={setAnalyticsTo} />}
           {section === 'accounts' && <section><PageHeading eyebrow="PEOPLE & ACCESS" title="Accounts" description="Manage travelers and moderator access across the platform." action={<button className="button button-primary" onClick={() => setModal('moderator')}><span>＋</span> Create moderator</button>} />
             <div className="filter-bar"><label className="searchbox"><span>⌕</span><input placeholder="Search name or email" value={query} onChange={(e) => { setQuery(e.target.value); setAccountPage(1); }}/></label><select value={roleFilter} onChange={(e) => { setRoleFilter(e.target.value); setAccountPage(1); }}><option value="all">All roles</option><option value="tourist">Traveler</option><option value="airline_moderator">Airline moderator</option><option value="hotel_moderator">Hotel moderator</option><option value="admin">Administrator</option></select><select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setAccountPage(1); }}><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="deactivated">Deactivated</option></select><label className="date-filter"><span>Joined from</span><input aria-label="Registered from" type="date" value={accountFrom} onChange={(e) => { setAccountFrom(e.target.value); setAccountPage(1); }} /></label><label className="date-filter"><span>To</span><input aria-label="Registered to" type="date" value={accountTo} onChange={(e) => { setAccountTo(e.target.value); setAccountPage(1); }} /></label><span className="result-count">{demoMode ? filteredAccounts.length : accountsTotal} accounts</span></div>
             <div className="panel table-panel"><div className="panel-heading"><div><b>All accounts</b><small>Search and manage platform access</small></div><span className="subtle-chip">{demoMode ? filteredAccounts.length : accountsTotal} results</span></div><div className="table-scroll"><table><thead><tr><th>ACCOUNT</th><th>ROLE</th><th>STATUS</th><th>REGISTERED</th><th className="right">ACTIONS</th></tr></thead><tbody>{accountRows.map((a) => <tr key={idOf(a)}><td><div className="person"><span className="avatar small">{initials(a.name)}</span><span><b>{a.name ?? 'Unnamed account'}</b><small>{a.email}</small></span></div></td><td><span className="role-label">{roleLabel(a.role)}</span></td><td><Status value={a.status ?? 'active'} /></td><td>{date(a.createdAt)}</td><td className="right"><div className="row-actions">{a.role !== 'admin' && <button className="text-button" onClick={() => setPendingAction({ label: `${a.status === 'active' ? 'Suspend' : 'Reactivate'} ${a.name ?? 'this account'}?`, run: () => runAction(a.status === 'active' ? 'Account suspended' : 'Account reactivated', () => api.setAccountStatus(idOf(a), a.status === 'active' ? 'suspended' : 'active')) })}>{a.status === 'active' ? 'Suspend' : 'Reactivate'}</button>}<button className="text-button muted" onClick={() => { const password = temporaryPassword(); setPendingAction({ label: `Reset password for ${a.name ?? a.email}? A temporary password will be generated.`, run: () => runAction(`Temporary password: ${password}`, () => api.resetPassword(idOf(a), password)) }); }}>Reset password</button></div></td></tr>)}</tbody></table>{accountRows.length === 0 && <EmptyState title="No accounts match" detail="Try another name, email, role, or status." />}</div><Pagination page={accountPage} pages={accountPages} setPage={setAccountPage} total={demoMode ? filteredAccounts.length : accountsTotal} /></div>
@@ -209,15 +235,19 @@ export default function AdminPage() {
       </div>
     </main>
     {toast && <div className="toast"><span>✓</span>{toast}<button aria-label="Dismiss" onClick={() => setToast('')}>×</button></div>}
-    {modal && <CreateModal mode={modal} onClose={() => setModal(null)} onSessionExpired={() => { setModal(null); setNeedsLogin(true); setError('Your administrator session expired. Sign in again to continue.'); }} onCreated={(message) => { setModal(null); setToast(message); void refresh(); }} />}
+    {modal && <CreateModal mode={modal} onClose={() => setModal(null)} onSessionExpired={handleAdminSessionExpired} onCreated={(message) => { setModal(null); setToast(message); void refresh(); }} />}
     {pendingAction && <ConfirmationDialog label={pendingAction.label} busy={actionBusy} onCancel={() => setPendingAction(null)} onConfirm={() => void pendingAction.run()} />}
   </div>;
 }
 
-function Overview({ accounts, providers, bookings, accountsTotal, providersTotal, bookingsTotal, pendingReports, activeAccounts, activeProviders, audit, setSection }: { accounts: Account[]; providers: Provider[]; bookings: Booking[]; accountsTotal:number; providersTotal:number; bookingsTotal:number; pendingReports: number; activeAccounts: number; activeProviders: number; audit: AuditEntry[]; setSection: (s: Section) => void }) {
+function Overview({ accountsTotal, providersTotal, bookingsTotal, pendingReports, activeAccounts, activeProviders, audit, setSection, analytics, analyticsLoading, analyticsError, analyticsFrom, analyticsTo, setAnalyticsFrom, setAnalyticsTo }: { accountsTotal:number; providersTotal:number; bookingsTotal:number; pendingReports: number; activeAccounts: number; activeProviders: number; audit: AuditEntry[]; setSection: (s: Section) => void; analytics?: ProviderAnalytics; analyticsLoading: boolean; analyticsError: string; analyticsFrom: string; analyticsTo: string; setAnalyticsFrom: (value: string) => void; setAnalyticsTo: (value: string) => void }) {
   const latest = [...audit].slice(0, 5);
   return <section><div className="welcome-row"><div><div className="eyebrow">PLATFORM CONTROL</div><h1>Welcome, Admin <span className="wave">✦</span></h1><p>Here’s your platform pulse. Everything in one place.</p></div><span className="overview-stamp">GIU <i>✦</i> TRAVEL</span></div>
     <div className="stats-grid"><StatCard label="Total accounts" value={accountsTotal} note={`${activeAccounts} active`} accent="blue" icon="♙" trend="Platform access"/><StatCard label="Active providers" value={providersTotal ? `${activeProviders}/${providersTotal}` : '—'} note="Airlines & hotels" accent="green" icon="⌂" trend="Search availability"/><StatCard label="Bookings" value={bookingsTotal} note="Across all journeys" accent="amber" icon="▤" trend="Read-only overview"/><StatCard label="Open reports" value={pendingReports} note="Needs attention" accent="rose" icon="⚑" trend="Community safety"/> </div>
+    <section className="panel table-panel provider-analytics"><div className="panel-heading"><div><b>Provider performance</b><small>Confirmed and completed bookings · gross booking value</small></div><div className="filter-bar"><label className="date-filter"><span>From</span><input aria-label="Analytics from" type="date" value={analyticsFrom} onChange={event => setAnalyticsFrom(event.target.value)} /></label><label className="date-filter"><span>To</span><input aria-label="Analytics to" type="date" value={analyticsTo} onChange={event => setAnalyticsTo(event.target.value)} /></label></div></div>
+      {analyticsError ? <div className="alert alert-error"><span>!</span><div><b>Analytics unavailable</b><p>{analyticsError}</p></div></div> : analyticsLoading && !analytics ? <p role="status">Loading provider performance…</p> : analytics?.items.length ? <div className="table-scroll"><table><thead><tr><th>PROVIDER</th><th>TYPE</th><th>BOOKINGS</th><th>GROSS VALUE BY CURRENCY</th><th>STATUS</th></tr></thead><tbody>{analytics.items.map(item => <tr key={`${item.type}:${item.providerId}`}><td><b>{item.name}</b></td><td>{item.type === 'airline' ? 'Airline' : 'Hotel'}</td><td>{item.bookingCount}</td><td>{Object.entries(item.grossRevenueByCurrency).length ? Object.entries(item.grossRevenueByCurrency).map(([currency, amount]) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)).join(' · ') : '—'}</td><td><Status value={item.isActive ? 'active' : 'deactivated'} /></td></tr>)}</tbody></table>{!analytics.items.some(item => item.bookingCount > 0) && <EmptyState title="No confirmed bookings in this period" detail="Bookings will appear after successful payment confirmation." compact />}</div> : <EmptyState title="No providers to report" detail="Add an airline or hotel provider to view performance." />}
+      <p className="subline">{analytics?.from || analytics?.to ? `${analytics.from ?? 'Beginning'} to ${analytics.to ?? 'today'}` : 'All time'} · Revenue is gross of refunds and is grouped by original booking currency.</p>
+    </section>
     <div className="overview-columns"><div className="panel quick-panel"><div className="panel-heading"><div><b>Admin shortcuts</b><small>Common platform actions</small></div><span className="heading-spark">✦</span></div><div className="shortcut-list"><button onClick={() => setSection('accounts')}><span className="shortcut-icon lilac">♙</span><span><b>Manage accounts</b><small>Search, filter, suspend or reset passwords</small></span><i>↗</i></button><button onClick={() => setSection('providers')}><span className="shortcut-icon mint">⌂</span><span><b>Manage providers</b><small>Create profiles and change availability</small></span><i>↗</i></button><button onClick={() => setSection('reports')}><span className="shortcut-icon peach">⚑</span><span><b>Review reports</b><small>{pendingReports ? `${pendingReports} open reports to review` : 'No reports need attention'}</small></span><i>↗</i></button></div></div>
       <div className="panel activity-panel"><div className="panel-heading"><div><b>Recent admin activity</b><small>Latest audit records</small></div><button className="link-button" onClick={() => setSection('audit')}>View log <span>→</span></button></div>{latest.length ? latest.map((entry) => <div className="activity-row" key={idOf(entry)}><span className="activity-dot"/><span className="activity-copy"><b>{humanize(entry.action)}</b><small>{entry.actorName ?? entry.actorEmail ?? 'Administrator'} · {entry.targetType ?? 'Record'}</small></span><time>{date(entry.createdAt)}</time></div>) : <EmptyState title="No recent activity" detail="Admin actions will show up here." compact />}</div></div>
     <div className="bottom-note"><span>✦</span><p><b>One platform, thoughtful journeys.</b> Keep provider status distinct from moderator access, and leave booking decisions to the backend.</p><button onClick={() => setSection('bookings')}>View bookings →</button></div>
@@ -244,14 +274,14 @@ function CreateModal({ mode, onClose, onSessionExpired, onCreated }: { mode: 'pr
     let current = true;
     if (mode === 'provider' && type === 'hotel') {
       setLoadingChoices(true);
-      void api.listCities().then((result) => { if (current) { setCities(result); if (!cityId && result[0]) setCityId(result[0].cityId); } }).catch((e) => { if (current) { if (isAdminSessionError(e)) onSessionExpired(); else setError(e instanceof Error ? e.message : 'Could not load seeded cities.'); } }).finally(() => { if (current) setLoadingChoices(false); });
+      void api.listCities().then((result) => { if (current) { setCities(result); if (result[0]) setCityId((selected) => selected || result[0].cityId); } }).catch((e) => { if (current) { if (isAdminSessionError(e)) onSessionExpired(); else setError(e instanceof Error ? e.message : 'Could not load seeded cities.'); } }).finally(() => { if (current) setLoadingChoices(false); });
     }
     if (mode === 'moderator') {
       setProviderId(''); setLoadingChoices(true);
       void api.listProviderChoices(type).then((result) => { if (current) { setProviderChoices(result); if (result[0]) setProviderId(idOf(result[0])); } }).catch((e) => { if (current) { if (isAdminSessionError(e)) onSessionExpired(); else setError(e instanceof Error ? e.message : 'Could not load active providers.'); } }).finally(() => { if (current) setLoadingChoices(false); });
     }
     return () => { current = false; };
-  }, [mode, type]);
+  }, [mode, type, onSessionExpired]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError('');

@@ -10,6 +10,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import type { HydratedDocument } from 'mongoose';
 import type { Connection } from 'mongoose';
 import {
   FlightBooking,
@@ -18,7 +19,7 @@ import {
 } from '../flight-bookings/schemas/flight-booking.schema.js';
 import { FlightsService } from '../flights/flights.service.js';
 import { AirlinesService } from '../airlines/airlines.service.js';
-import { Payment, PaymentDocument, PaymentStatus } from '../payments/schemas/payment.schema.js';
+import { Payment, PaymentStatus, PaymentBookingType } from '../payments/schemas/payment.schema.js';
 import { CreateRefundDto } from './dto/create-refund.dto.js';
 import { Refund, RefundBookingType, RefundStatus } from './schemas/refund.schema.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -41,7 +42,7 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
 export class RefundsService {
   constructor(
     @InjectModel(Refund.name) private readonly refundModel: Model<Refund>,
-    @InjectModel(Payment.name) private readonly paymentModel: Model<PaymentDocument>,
+    @InjectModel(Payment.name) private readonly paymentModel: Model<Payment>,
     @InjectModel(FlightBooking.name) private readonly bookingModel: Model<FlightBookingDocument>,
     @InjectModel(HotelBooking.name) private readonly hotelBookingModel: Model<HotelBooking>,
     @InjectModel(HotelRoomNightLock.name) private readonly hotelRoomNightLockModel: Model<HotelRoomNightLock>,
@@ -52,6 +53,89 @@ export class RefundsService {
     private readonly notificationsService: NotificationsService,
     private readonly auditLogsService: AuditLogsService,
   ) {}
+
+  async requestFlightChangeRefund(bookingId: string, userId: string, amount: number, changeId: string, reasonPrefix = 'flight_change') {
+    if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId) || !Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Invalid flight change refund');
+    const booking = await this.bookingModel.findOne({ _id: new Types.ObjectId(bookingId), userId: new Types.ObjectId(userId), status: FlightBookingStatus.CONFIRMED }).exec();
+    if (!booking) throw new ConflictException('The confirmed booking is no longer available');
+    const payments = await this.paymentModel.find({ bookingId: booking._id, userId: booking.userId, bookingType: PaymentBookingType.FLIGHT, status: { $in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED] } }).sort({ paidAt: -1, createdAt: -1 }).exec();
+    const reason = `${reasonPrefix}:${changeId}`;
+    let remaining = Math.round(amount * 100) / 100;
+    const requested: Array<{ payment: HydratedDocument<Payment>; amount: number }> = [];
+    const records: Array<HydratedDocument<Refund>> = [];
+    for (const payment of payments) {
+      if (!payment.providerPaymentIntentId || payment.currency !== booking.currency) continue;
+      const prior = await this.refundModel.findOne({ paymentId: payment._id, reason }).exec();
+      if (prior && [RefundStatus.SUCCEEDED, RefundStatus.PROCESSING, RefundStatus.PENDING].includes(prior.status)) {
+        records.push(prior);
+        remaining = Math.round((remaining - prior.amount) * 100) / 100;
+        continue;
+      }
+      if (prior && [RefundStatus.FAILED, RefundStatus.CANCELLED].includes(prior.status)) {
+        requested.push({ payment, amount: prior.amount });
+        remaining = Math.round((remaining - prior.amount) * 100) / 100;
+        continue;
+      }
+      const completed = await this.refundModel.aggregate<{ total: number }>([
+        { $match: { paymentId: payment._id, status: RefundStatus.SUCCEEDED } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]).exec();
+      const pending = await this.refundModel.aggregate<{ total: number }>([
+        { $match: { paymentId: payment._id, status: { $in: [RefundStatus.PENDING, RefundStatus.PROCESSING] } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]).exec();
+      const available = Math.max(0, Math.round((payment.amount - (completed[0]?.total ?? 0) - (pending[0]?.total ?? 0)) * 100) / 100);
+      const take = Math.min(available, remaining);
+      if (take > 0) requested.push({ payment, amount: take });
+      remaining = Math.round((remaining - take) * 100) / 100;
+      if (remaining <= 0) break;
+    }
+    if (remaining > 0) throw new ConflictException('The requested fare difference exceeds the refundable amount paid');
+    for (const { payment, amount: refundAmount } of requested) {
+      const refund = await this.refundModel.findOne({ paymentId: payment._id, reason }).exec() ?? await this.refundModel.create({
+        paymentId: payment._id, bookingId: booking._id, bookingType: RefundBookingType.FLIGHT,
+        userId: booking.userId, amount: refundAmount, currency: payment.currency,
+        status: RefundStatus.PROCESSING, reason, appliedPolicy: booking.policiesSnapshot,
+      });
+      if (refund.status === RefundStatus.SUCCEEDED || (refund.status === RefundStatus.PROCESSING && refund.providerRefundId)) {
+        records.push(refund);
+        continue;
+      }
+      refund.status = RefundStatus.PROCESSING;
+      refund.failureMessage = null;
+      await refund.save();
+      try {
+        const response = await fetch('https://api.stripe.com/v1/refunds', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.configService.getOrThrow<string>('STRIPE_SECRET_KEY')}`, 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': String(refund._id) },
+          body: new URLSearchParams({ payment_intent: payment.providerPaymentIntentId!, amount: String(this.toMinorUnits(refundAmount, payment.currency)), 'metadata[refundRecordId]': String(refund._id), 'metadata[bookingId]': bookingId, 'metadata[flightChangeId]': changeId }),
+        });
+        const result = await response.json() as StripeRefund & { error?: { message?: string } };
+        if (!response.ok) throw new BadRequestException(result.error?.message ?? 'Payment provider rejected the refund');
+        refund.providerRefundId = result.id;
+        refund.status = result.status === 'succeeded' ? RefundStatus.SUCCEEDED : result.status === 'failed' ? RefundStatus.FAILED : result.status === 'canceled' ? RefundStatus.CANCELLED : RefundStatus.PROCESSING;
+        if (refund.status === RefundStatus.SUCCEEDED) refund.processedAt = new Date();
+        await refund.save();
+        if (refund.status === RefundStatus.FAILED || refund.status === RefundStatus.CANCELLED) throw new ServiceUnavailableException('The fare difference refund did not complete');
+        if (refund.status === RefundStatus.SUCCEEDED) {
+          const allRefunds = await this.refundModel.aggregate<{ total: number }>([
+            { $match: { paymentId: payment._id, status: RefundStatus.SUCCEEDED } },
+            { $group: { _id: null, total: { $sum: '$amount' } } },
+          ]).exec();
+          payment.status = (allRefunds[0]?.total ?? 0) >= payment.amount ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
+          await payment.save();
+        }
+      } catch (error) {
+        refund.status = RefundStatus.FAILED;
+        refund.failureMessage = error instanceof Error ? error.message : 'Refund provider request failed';
+        refund.processedAt = new Date();
+        await refund.save();
+        throw error;
+      }
+      records.push(refund);
+    }
+    return records;
+  }
 
   async requestForBooking(bookingId: string, userId: string, dto: CreateRefundDto, forceFullRefund = false) {
     if (!Types.ObjectId.isValid(bookingId) || !Types.ObjectId.isValid(userId)) {
@@ -73,6 +157,61 @@ export class RefundsService {
       if (departures.some((departure) => departure <= Date.now())) {
         throw new ConflictException('A confirmed flight cannot be cancelled after departure');
       }
+    }
+
+    const payments = await this.paymentModel.find({
+      bookingId: booking._id, userId: booking.userId, bookingType: PaymentBookingType.FLIGHT,
+      status: { $in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED] },
+    }).sort({ paidAt: -1, createdAt: -1 }).exec();
+    const validPayments = payments.filter((item) => item.providerPaymentIntentId && item.currency === booking.currency);
+    if (validPayments.length > 1) {
+      const pending = await this.refundModel.exists({ paymentId: { $in: validPayments.map((item) => item._id) }, status: { $in: [RefundStatus.PENDING, RefundStatus.PROCESSING] } });
+      if (pending) throw new ConflictException('A refund is already being processed for this booking');
+      const totalPaid = validPayments.reduce((sum, item) => sum + item.amount, 0);
+      const eligibleAmount = forceFullRefund ? totalPaid : await this.calculateEligibleRefund(booking);
+      const amount = Math.min(eligibleAmount, totalPaid);
+      if (amount <= 0) {
+        const cancelled = await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
+        if (!cancelled) throw new ConflictException('Flight booking state changed during cancellation');
+        await this.notificationsService.notify(userId, NotificationType.BOOKING_CANCELLED,
+          'Your flight booking was cancelled. The accepted policy provides no refund.', { bookingId, refundAmount: 0, currency: booking.currency });
+        await this.auditLogsService.log({ actorId: userId, action: 'flight_booking_cancelled', targetType: 'flight_booking', targetId: bookingId, details: { refundAmount: 0 } });
+        return { cancelled: true, refundAmount: 0, currency: booking.currency };
+      }
+      const refunds = await this.requestFlightChangeRefund(bookingId, userId, amount, `cancel-${bookingId}-${Date.now()}`, 'booking_cancellation');
+      const cancelled = await this.flightsService.cancelConfirmedBookingAndReleaseSeats(bookingId);
+      if (!cancelled) {
+        const currentBooking = await this.bookingModel.findById(bookingId).select('status').exec();
+        if (currentBooking?.status !== FlightBookingStatus.CANCELLED) throw new ConflictException('Flight booking state changed during cancellation');
+      }
+      await this.notificationsService.notify(userId, NotificationType.BOOKING_CANCELLED,
+        'Your flight booking was cancelled. The refund is being processed.', { bookingId, refundIds: refunds.map((item) => String(item._id)), refundStatus: 'processing' });
+      await this.auditLogsService.log({ actorId: userId, action: 'flight_booking_cancelled', targetType: 'flight_booking', targetId: bookingId, details: { refundIds: refunds.map((item) => String(item._id)) } });
+      for (const refund of refunds.filter((item) => item.status === RefundStatus.SUCCEEDED)) {
+        await this.notificationsService.notify(userId, NotificationType.REFUND_PROCESSED, 'Your booking refund has been processed.',
+          { bookingId, refundId: String(refund._id), amount: refund.amount, currency: refund.currency });
+        await this.auditLogsService.log({ actorId: userId, action: 'flight_booking_refund_processed', targetType: 'refund', targetId: String(refund._id), details: { bookingId, amount: refund.amount, currency: refund.currency } });
+      }
+      const status = refunds.some((item) => item.status === RefundStatus.PROCESSING || item.status === RefundStatus.PENDING)
+        ? RefundStatus.PROCESSING : RefundStatus.SUCCEEDED;
+      const firstRefund = refunds[0]!;
+      return {
+        id: String(firstRefund._id),
+        _id: firstRefund._id,
+        paymentId: firstRefund.paymentId,
+        bookingId: firstRefund.bookingId,
+        bookingType: firstRefund.bookingType,
+        userId: firstRefund.userId,
+        amount: refunds.reduce((sum, item) => sum + item.amount, 0),
+        currency: firstRefund.currency,
+        status,
+        providerRefundId: firstRefund.providerRefundId,
+        reason: firstRefund.reason,
+        failureMessage: firstRefund.failureMessage,
+        processedAt: firstRefund.processedAt,
+        appliedPolicy: firstRefund.appliedPolicy,
+        refunds,
+      };
     }
 
     const payment = await this.paymentModel.findOne({

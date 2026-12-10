@@ -177,11 +177,14 @@ export class PostsService {
         { $limit: limit },
         { $project: { _likes: 0, _comments: 0, content: 0 } },
       ];
-      const [items, total] = await Promise.all([
-        this.postModel.populate(await this.postModel.aggregate(pipeline).exec(), [
+      const itemsPromise = this.postModel.aggregate(pipeline).exec().then((rows) =>
+        this.postModel.populate(rows, [
           { path: 'authorId', select: 'name role' },
           { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
         ]),
+      );
+      const [items, total] = await Promise.all([
+        itemsPromise,
         this.postModel.countDocuments(filter).exec(),
       ]);
       return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };

@@ -7,6 +7,8 @@ import { HotelsModule } from '../hotels/hotels.module.js';
 import { FlightsModule } from '../flights/flights.module.js';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module.js';
 import { Itinerary, ItinerarySchema } from './schemas/itinerary.schema.js';
+import { FlightBooking, FlightBookingSchema } from '../flight-bookings/schemas/flight-booking.schema.js';
+import { HotelBooking, HotelBookingSchema } from '../hotel-bookings/hotel-booking.schema.js';
 import { ItineraryReferenceService } from './itinerary-reference.service.js';
 import { ItinerariesService } from './itineraries.service.js';
 import {
@@ -26,6 +28,8 @@ import {
     ExchangeRatesModule,
     MongooseModule.forFeature([
       { name: Itinerary.name, schema: ItinerarySchema },
+      { name: FlightBooking.name, schema: FlightBookingSchema },
+      { name: HotelBooking.name, schema: HotelBookingSchema },
     ]),
   ],
   controllers: [

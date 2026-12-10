@@ -22,6 +22,11 @@ export enum PaymentBookingType {
   HOTEL = 'hotel',
 }
 
+export enum PaymentPurpose {
+  BOOKING = 'booking',
+  FLIGHT_CHANGE = 'flight_change',
+}
+
 @Schema({ timestamps: true })
 export class Payment {
   @Prop({
@@ -42,6 +47,12 @@ export class Payment {
 
   @Prop({ type: String, enum: Object.values(PaymentBookingType), default: PaymentBookingType.FLIGHT, index: true })
   bookingType: PaymentBookingType;
+
+  @Prop({ type: String, enum: Object.values(PaymentPurpose), default: PaymentPurpose.BOOKING, index: true })
+  purpose: PaymentPurpose;
+
+  @Prop({ type: Types.ObjectId, ref: 'FlightChange', default: null, index: true })
+  flightChangeId: Types.ObjectId | null;
 
   @Prop({
     type: Number,

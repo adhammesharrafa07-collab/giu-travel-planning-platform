@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { getPosts, queryString } from "@/features/community/api";
 import type { Page, Post } from "@/lib/types";
 import { authorOf, idOf } from "@/lib/types";
@@ -49,7 +50,7 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
         const excerpt = post.excerpt ?? post.content ?? "";
         return <article className={`post-card card-tone-${index % 4}`} key={post._id}>
           <Link className="card-image" href={`/community/${post._id}`} aria-label={`Read ${post.title}`}>
-            {post.images?.[0]?.imageUrl ? <img src={post.images[0].imageUrl} alt="" /> : <div className="image-placeholder"><span>{(post.tags?.[0] ?? "TRAVEL").toUpperCase()}</span><b>{post.title.slice(0, 1)}</b></div>}
+            {post.images?.[0]?.imageUrl ? <Image src={post.images[0].imageUrl} width={1200} height={800} unoptimized alt="" /> : <div className="image-placeholder"><span>{(post.tags?.[0] ?? "TRAVEL").toUpperCase()}</span><b>{post.title.slice(0, 1)}</b></div>}
             <span className="read-mark">↗</span>
           </Link>
           <div className="card-content">

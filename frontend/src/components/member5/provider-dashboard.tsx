@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type CurrentUser } from "@/lib/api";
@@ -12,6 +13,7 @@ import {
   type Flight,
   type HotelLocationOption,
   type HotelReservation,
+  type HotelReview,
   type HotelRoom,
   type ProviderAirline,
   type ProviderHotel,
@@ -19,7 +21,7 @@ import {
 import "./provider-dashboard.css";
 
 type Role = "airline_moderator" | "hotel_moderator";
-type Tab = "overview" | "profile" | "inventory" | "policies" | "bookings";
+type Tab = "overview" | "profile" | "inventory" | "policies" | "bookings" | "reviews";
 type PolicyTier = {
   hoursBeforeDeparture?: string;
   hoursBeforeCheckIn?: string;
@@ -63,6 +65,7 @@ const navigation: { id: Tab; label: string; icon: string }[] = [
   { id: "inventory", label: "Inventory", icon: "▦" },
   { id: "policies", label: "Policies", icon: "▤" },
   { id: "bookings", label: "Bookings", icon: "▣" },
+  { id: "reviews", label: "Reviews", icon: "☆" },
 ];
 
 export function ProviderDashboard({ role }: { role: Role }) {
@@ -77,6 +80,11 @@ export function ProviderDashboard({ role }: { role: Role }) {
   const [airports, setAirports] = useState<Airport[]>([]);
   const [rooms, setRooms] = useState<HotelRoom[]>([]);
   const [reservations, setReservations] = useState<HotelReservation[]>([]);
+  const [hotelReviews, setHotelReviews] = useState<HotelReview[]>([]);
+  const [hotelReviewPages, setHotelReviewPages] = useState(0);
+  const [hotelReviewPage, setHotelReviewPage] = useState(1);
+  const [reviewReplies, setReviewReplies] = useState<Record<string, string>>({});
+  const [replyBusy, setReplyBusy] = useState<string | null>(null);
   const [calendar, setCalendar] = useState<CalendarSlot[]>([]);
   const [cityOptions, setCityOptions] = useState<HotelLocationOption[]>([]);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
@@ -247,6 +255,29 @@ export function ProviderDashboard({ role }: { role: Role }) {
   useEffect(() => {
     void load();
   }, [load]);
+  async function loadHotelReviews(page = 1) {
+    if (airline || !providerId) return;
+    setError("");
+    try {
+      const result = await providerApi.hotelReviews(providerId, page);
+      setHotelReviews(result.data);
+      setHotelReviewPages(result.pagination.pages);
+      setHotelReviewPage(page);
+    } catch (reason) { setError(errorText(reason)); }
+  }
+  async function submitHotelReply(review: HotelReview) {
+    const reviewId = idOf(review);
+    const text = (reviewReplies[reviewId] ?? "").trim();
+    if (!text || text.length > 2000) { setError("Write a reply between 1 and 2,000 characters."); return; }
+    setReplyBusy(reviewId); setError(""); setNotice("");
+    try {
+      const result = await providerApi.replyToHotelReview(reviewId, text);
+      setHotelReviews(current => current.map(item => idOf(item) === reviewId ? { ...item, moderatorReply: result.moderatorReply } : item));
+      setReviewReplies(current => ({ ...current, [reviewId]: "" }));
+      setNotice("Your reply has been posted.");
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setReplyBusy(null); }
+  }
   const title = airline
     ? ((profile as ProviderAirline | null)?.name ?? "Airline workspace")
     : ((profile as ProviderHotel | null)?.name ?? "Hotel workspace");
@@ -599,11 +630,11 @@ export function ProviderDashboard({ role }: { role: Role }) {
             </div>
           </div>
           <nav aria-label="Provider workspace">
-            {navigation.map((item) => (
+            {navigation.filter((item) => item.id !== "reviews" || !airline).map((item) => (
               <button
                 key={item.id}
                 className={activeTab === item.id ? "active" : ""}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => { setActiveTab(item.id); if (item.id === "reviews") void loadHotelReviews(1); }}
               >
                 <span>{item.icon}</span>
                 {item.label}
@@ -1131,6 +1162,23 @@ export function ProviderDashboard({ role }: { role: Role }) {
             ) : (
               <HotelReservations reservations={reservations} />
             ))}
+          {activeTab === "reviews" && !airline && <section className="p5-review-panel" aria-label="Guest reviews">
+            <div className="p5-review-heading"><div><h2>Guest reviews</h2><p>Respond to feedback for your assigned hotel.</p></div><button type="button" className="p5-button p5-button-light" disabled={busy} onClick={() => void loadHotelReviews(hotelReviewPage)}>Refresh</button></div>
+            {error && <p className="p5-review-error" role="alert">{error}</p>}
+            {!hotelReviews.length ? <p className="p5-review-empty">No guest reviews to show on this page.</p> : <div className="p5-review-list">{hotelReviews.map(review => {
+              const reviewId = idOf(review);
+              return <article className="p5-review-card" key={reviewId}>
+                <header><div><b>{review.authorName ?? review.author?.name ?? "Traveler"}</b><span>{dateText(review.createdAt)}</span></div><strong aria-label={`${review.rating} out of 5 stars`}>{"★".repeat(Math.max(0, Math.min(5, review.rating)))}</strong></header>
+                <p>{review.comment}</p>
+                <form onSubmit={event => { event.preventDefault(); void submitHotelReply(review); }}>
+                  <label htmlFor={`reply-${reviewId}`}>Your hotel reply</label>
+                  <textarea id={`reply-${reviewId}`} rows={3} maxLength={2000} value={reviewReplies[reviewId] ?? review.moderatorReply?.text ?? ""} onChange={event => setReviewReplies(current => ({ ...current, [reviewId]: event.target.value }))} placeholder="Thank the traveler or address their feedback…" />
+                  <div><small>Up to 2,000 characters</small><button type="submit" className="p5-button p5-button-primary" disabled={replyBusy === reviewId}>{replyBusy === reviewId ? "Posting…" : review.moderatorReply ? "Update reply" : "Post reply"}</button></div>
+                </form>
+              </article>;
+            })}</div>}
+            {hotelReviewPages > 1 && <PaginationControls page={hotelReviewPage} totalPages={hotelReviewPages} onPage={page => void loadHotelReviews(page)} />}
+          </section>}
         </section>
       </div>
       <footer className="provider5-footer">
@@ -1535,7 +1583,7 @@ function MediaUpload({
         <h3>{label}</h3>
         <small>{busy ? "Uploading and validating image…" : helper}</small>
       </div>
-      {image && <img src={image} alt={`${label} preview`} />}
+      {image && <Image src={image} width={640} height={480} unoptimized alt={`${label} preview`} />}
       <label className="p5-button p5-button-light p5-upload-button">
         {busy ? "Uploading…" : image ? "Replace image" : "Choose image"}
         <input
@@ -1604,8 +1652,11 @@ function HotelPhotos({
         <div className="p5-photo-grid">
           {hotel.images.map((image, index) => (
             <div key={image._id ?? image.imageUrl}>
-              <img
+              <Image
                 src={image.imageUrl}
+                width={1200}
+                height={800}
+                unoptimized
                 alt={`${hotel.name} photo ${index + 1}`}
               />
               <button

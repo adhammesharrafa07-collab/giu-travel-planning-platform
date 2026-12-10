@@ -327,6 +327,37 @@ export class UsersService {
     await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $pull: { favoriteHotels: new Types.ObjectId(hotelId) } }).exec();
     return { hotelId, favorited: false };
   }
+
+  async listFavoriteItineraries(userId: string, pagination: PaginationDto = new PaginationDto()) {
+    if (!Types.ObjectId.isValid(userId)) throw new BadRequestException('Invalid user ID');
+    const user = await this.userModel.findById(userId).select('favoriteItineraries').exec();
+    const ids = user?.favoriteItineraries ?? [];
+    const page = Math.max(1, pagination.page || 1);
+    const limit = Math.min(100, Math.max(1, pagination.limit || 10));
+    if (!ids.length) return { items: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+    const itineraries = this.connection.collection('itineraries');
+    const filter = { _id: { $in: ids }, visibility: 'public' };
+    const [items, total] = await Promise.all([
+      itineraries.find(filter).project({ title: 1, countryCode: 1, countryCodes: 1, startDate: 1, visibility: 1, days: 1, transportCosts: 1, cityGroups: 1, updatedAt: 1, ownerId: 1 }).sort({ title: 1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      itineraries.countDocuments(filter),
+    ]);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
+  async addFavoriteItinerary(userId: string, itineraryId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(itineraryId)) throw new BadRequestException('Invalid user or itinerary ID');
+    const id = new Types.ObjectId(itineraryId);
+    const exists = await this.connection.collection('itineraries').findOne({ _id: id, visibility: 'public' }, { projection: { _id: 1 } });
+    if (!exists) throw new NotFoundException('Public itinerary not found');
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $addToSet: { favoriteItineraries: id } }).exec();
+    return { itineraryId, favorited: true };
+  }
+
+  async removeFavoriteItinerary(userId: string, itineraryId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(itineraryId)) throw new BadRequestException('Invalid user or itinerary ID');
+    await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $pull: { favoriteItineraries: new Types.ObjectId(itineraryId) } }).exec();
+    return { itineraryId, favorited: false };
+  }
   async deactivateAccount(userId: string): Promise<{ message: string }> {
     if (!Types.ObjectId.isValid(userId)) throw new BadRequestException('Invalid account ID');
     const userObjectId = new Types.ObjectId(userId);
@@ -387,20 +418,32 @@ export class UsersService {
     return { message: 'Account deactivated successfully.' };
   }
 
-  private toSafeUser<T extends Record<string, unknown>>(user: T) {
-    const {
-      password,
-      sessionId,
-      refreshTokenHash,
-      failedLoginAttempts,
-      lockUntil,
-      ...safeUser
-    } = user;
-    void password;
-    void sessionId;
-    void refreshTokenHash;
-    void failedLoginAttempts;
-    void lockUntil;
-    return safeUser;
+  private toSafeUser<T extends Record<string, unknown>>(
+    user: T,
+  ): Omit<
+    T,
+    | 'password'
+    | 'sessionId'
+    | 'refreshTokenHash'
+    | 'failedLoginAttempts'
+    | 'lockUntil'
+  > {
+    const privateFields = new Set([
+      'password',
+      'sessionId',
+      'refreshTokenHash',
+      'failedLoginAttempts',
+      'lockUntil',
+    ]);
+    return Object.fromEntries(
+      Object.entries(user).filter(([key]) => !privateFields.has(key)),
+    ) as Omit<
+      T,
+      | 'password'
+      | 'sessionId'
+      | 'refreshTokenHash'
+      | 'failedLoginAttempts'
+      | 'lockUntil'
+    >;
   }
 }

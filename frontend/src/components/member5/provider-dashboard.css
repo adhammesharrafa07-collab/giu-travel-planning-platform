@@ -1,7 +1,7 @@
 .provider5-screen {
   min-height: 100vh;
   background: #f5f6fa;
-  color: #1d2b46;
+  color: #382633;
   font-family: Arial, Helvetica, sans-serif;
 }
 .provider5-loading {
@@ -17,7 +17,7 @@
   width: 20px;
   height: 20px;
   border: 2px solid #d9deeb;
-  border-top-color: #4269e8;
+  border-top-color: #a34f78;
   border-radius: 50%;
   animation: p5-spin 0.8s linear infinite;
 }
@@ -43,7 +43,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #1d2b46 !important;
+  color: #382633 !important;
   font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.4px;
@@ -55,7 +55,7 @@
   height: 30px;
   border-radius: 9px;
   color: white;
-  background: #3d63de;
+  background: #a34f78;
   font-size: 17px;
 }
 .provider5-brand small {
@@ -84,7 +84,7 @@
 }
 .provider5-header-actions a:hover,
 .provider5-header-actions button:hover {
-  color: #335bd6;
+  color: #913f68;
 }
 .provider5-secure {
   color: #72819a;
@@ -121,8 +121,8 @@
   border-radius: 12px;
   display: grid;
   place-items: center;
-  background: #eaf0ff;
-  color: #4166de;
+  background: #fbedf3;
+  color: #a34f78;
   font-size: 21px;
 }
 .provider5-provider-card > div:last-child {
@@ -172,8 +172,8 @@
   text-align: center;
 }
 .provider5-sidebar nav button.active {
-  background: #edf2ff;
-  color: #345bd4;
+  background: #fbedf3;
+  color: #913f68;
   font-weight: 700;
 }
 .provider5-sidebar nav button > b {
@@ -220,7 +220,7 @@
   font-size: 25px;
   letter-spacing: -0.8px;
   margin: 8px 0 6px;
-  color: #1d2b46;
+  color: #382633;
 }
 .provider5-page-head p {
   margin: 0;
@@ -250,12 +250,12 @@
   min-height: 200px;
   padding: 30px 38px;
   border-radius: 14px;
-  background: linear-gradient(112deg, #355acb 0%, #526fe0 65%, #607ce8 100%);
+  background: linear-gradient(112deg, #913f68 0%, #a34f78 65%, #a34f78 100%);
   color: #fff;
-  box-shadow: 0 10px 24px #526fe01c;
+  box-shadow: 0 10px 24px #a34f781c;
 }
 .p5-welcome-banner .provider5-eyebrow {
-  color: #c4d0ff;
+  color: #e9bfd1;
 }
 .p5-welcome-banner h2 {
   font-size: 24px;
@@ -264,7 +264,7 @@
 }
 .p5-welcome-banner p {
   font-size: 12px;
-  color: #e0e6ff;
+  color: #fbedf3;
   margin: 0 0 21px;
 }
 .p5-banner-art {
@@ -302,15 +302,15 @@
   cursor: not-allowed;
 }
 .p5-button-primary {
-  background: #4267df;
+  background: #a34f78;
   color: #fff;
 }
 .p5-button-primary:hover:not(:disabled) {
-  background: #3155cc;
+  background: #913f68;
 }
 .p5-button-white {
   background: #fff;
-  color: #3e5fce;
+  color: #913f68;
 }
 .p5-button-light {
   background: #f1f4fa;
@@ -318,7 +318,7 @@
   border: 1px solid #e9edf4;
 }
 .p5-button-light:hover:not(:disabled) {
-  background: #e8edfa;
+  background: #fbedf3;
 }
 .p5-button span {
   margin-left: 8px;
@@ -333,7 +333,7 @@
   background: #fff;
   border: 1px solid #e8ebf2;
   border-radius: 11px;
-  box-shadow: 0 3px 12px #263b6610;
+  box-shadow: 0 3px 12px #713d5910;
 }
 .p5-stat {
   padding: 17px 19px;
@@ -348,8 +348,8 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  background: #eef2ff;
-  color: #4a6de0;
+  background: #fbedf3;
+  color: #a34f78;
   font-size: 14px;
 }
 .p5-stat > small {
@@ -360,7 +360,7 @@
   font-size: 22px;
   letter-spacing: -0.6px;
   margin: 4px 0;
-  color: #23324e;
+  color: #4b3645;
 }
 .p5-stat > span:last-child {
   font-size: 9px;
@@ -391,8 +391,8 @@
   width: 31px;
   height: 31px;
   border-radius: 8px;
-  background: #f0f3ff;
-  color: #496ade;
+  background: #fff5f8;
+  color: #a34f78;
   display: grid;
   place-items: center;
   flex: none;
@@ -402,7 +402,7 @@
   font-size: 14px;
   letter-spacing: -0.2px;
   margin: 1px 0 5px;
-  color: #22314d;
+  color: #382633;
 }
 .p5-card-heading p {
   font-size: 10px;
@@ -421,7 +421,7 @@
   border-top: 1px solid #f0f2f6;
   text-align: left;
   cursor: pointer;
-  color: #33435e;
+  color: #584657;
 }
 .p5-quick-link > span {
   width: 28px;
@@ -430,7 +430,7 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: #6079d4;
+  color: #a34f78;
 }
 .p5-quick-link > div {
   display: flex;
@@ -473,7 +473,7 @@
 }
 .p5-health-row b {
   font-size: 10px;
-  color: #33435e;
+  color: #584657;
 }
 .p5-health-row small {
   font-size: 9px;
@@ -554,7 +554,7 @@
   border: 1px solid #dfe4ed;
   border-radius: 6px;
   background: #fff;
-  color: #273651;
+  color: #4b3645;
   padding: 9px 10px;
   font: 11px Arial;
   outline: none;
@@ -563,8 +563,8 @@
 .p5-field input:focus,
 .p5-field select:focus,
 .p5-field textarea:focus {
-  border-color: #6f8bec;
-  box-shadow: 0 0 0 3px #597ae31c;
+  border-color: #a34f78;
+  box-shadow: 0 0 0 3px #a34f781c;
 }
 .p5-field textarea {
   resize: vertical;
@@ -593,7 +593,7 @@
 }
 .p5-section-label {
   font-size: 11px;
-  color: #52617a;
+  color: #766475;
   margin: 19px 0 12px;
   padding-top: 16px;
   border-top: 1px solid #f0f2f6;
@@ -658,7 +658,7 @@
 }
 .p5-tier-head h3 {
   font-size: 11px;
-  color: #52617a;
+  color: #766475;
   margin: 0 0 4px;
 }
 .p5-tier-head small {
@@ -720,7 +720,7 @@
 }
 .p5-toggle-row input,
 .p5-inline-controls input {
-  accent-color: #486bdf;
+  accent-color: #a34f78;
 }
 .p5-table-wrap {
   overflow-x: auto;
@@ -744,7 +744,7 @@
 }
 .p5-table-wrap td {
   font-size: 10px;
-  color: #52617a;
+  color: #766475;
   padding: 12px 10px;
   border-bottom: 1px solid #f0f2f6;
   vertical-align: top;
@@ -755,7 +755,7 @@
 }
 .p5-table-wrap td b {
   font-size: 10px;
-  color: #283751;
+  color: #4b3645;
   margin-bottom: 5px;
 }
 .p5-table-wrap td small {
@@ -828,7 +828,7 @@
   border: 0;
   background: none;
   padding: 3px 0;
-  color: #4969d1;
+  color: #a34f78;
   font-size: 9px;
   cursor: pointer;
   text-align: left;
@@ -849,7 +849,7 @@
 .p5-add-cabin button {
   border: 0;
   background: none;
-  color: #4266d9;
+  color: #a34f78;
   font-size: 9px;
   cursor: pointer;
 }
@@ -900,7 +900,7 @@
   font-size: 9px;
 }
 .p5-calendar-cell b {
-  color: #52617a;
+  color: #766475;
 }
 .p5-calendar-cell small {
   color: #8996aa;
@@ -947,7 +947,7 @@
 }
 .p5-manifest-head > div > b {
   font-size: 12px;
-  color: #2a3955;
+  color: #4b3645;
 }
 .p5-manifest-head > div > span {
   font-size: 9px;
@@ -995,7 +995,7 @@
   border-radius: 50%;
   width: 21px;
   height: 21px;
-  background: #1d2b46cc;
+  background: #382633cc;
   color: white;
   cursor: pointer;
 }
@@ -1017,15 +1017,15 @@
   border-radius: 15px;
   padding: 40px;
   text-align: center;
-  box-shadow: 0 12px 40px #22314d12;
+  box-shadow: 0 12px 40px #38263312;
 }
 .provider5-access-icon {
   margin: 0 auto 17px;
   width: 56px;
   height: 56px;
   border-radius: 15px;
-  background: #edf2ff;
-  color: #4266dc;
+  background: #fbedf3;
+  color: #a34f78;
   display: grid;
   place-items: center;
   font-size: 26px;
@@ -1041,7 +1041,7 @@
 }
 .provider5-access .p5-link {
   display: block;
-  color: #4867d2;
+  color: #a34f78;
   text-decoration: none;
   font-size: 11px;
   margin-top: 18px;
@@ -1071,7 +1071,7 @@
   border: 1px solid #dfe4ed;
   border-radius: 5px;
   font-size: 10px;
-  color: #33435e;
+  color: #584657;
 }
 .p5-room-edit button {
   justify-self: start;
@@ -1097,7 +1097,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: 3px;
-  background: #e7ecfa;
+  background: #fbedf3;
   flex-basis: 100%;
 }
 .p5-progress-track i {
@@ -1105,7 +1105,7 @@
   height: 100%;
   width: 35%;
   border-radius: 3px;
-  background: #4d6fe0;
+  background: #a34f78;
   animation: p5-progress 1.2s ease-in-out infinite alternate;
 }
 @keyframes p5-progress {
@@ -1278,3 +1278,5 @@
     flex-wrap: wrap;
   }
 }
+.p5-review-panel{display:grid;gap:16px}.p5-review-heading{display:flex;justify-content:space-between;align-items:center;gap:14px}.p5-review-heading h2{margin:0;color:#382633}.p5-review-heading p,.p5-review-card header span{color:#887987;font-size:12px}.p5-review-list{display:grid;gap:13px}.p5-review-card{background:#fffafd;border:1px solid #f0dfe8;border-radius:12px;padding:18px}.p5-review-card>header{display:flex;justify-content:space-between;gap:12px}.p5-review-card>header div{display:grid;gap:3px}.p5-review-card>header strong{color:#a34f78}.p5-review-card>p{color:#564454;line-height:1.65;white-space:pre-wrap}.p5-review-card form{display:grid;gap:8px;padding-top:12px;border-top:1px solid #f0dfe8}.p5-review-card label{font-size:12px;font-weight:700;color:#67475a}.p5-review-card textarea{width:100%;resize:vertical;border:1px solid #e8d5e0;border-radius:8px;padding:11px;color:#382633;background:#fff;font:inherit}.p5-review-card textarea:focus{outline:2px solid #f3d5e2;border-color:#a34f78}.p5-review-card form>div{display:flex;align-items:center;justify-content:space-between;gap:10px}.p5-review-card small{color:#887987}.p5-review-empty{padding:24px;background:#fffafd;border:1px dashed #e8d5e0;border-radius:10px;color:#817180}.p5-review-error{padding:10px 12px;border-radius:8px;background:#fff0f2;color:#9d4d5c}
+@media(max-width:640px){.p5-review-heading{align-items:flex-start}.p5-review-card{padding:14px}.p5-review-card form>div{align-items:flex-start;flex-direction:column}}

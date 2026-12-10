@@ -21,8 +21,9 @@ All 26 mandatory endpoints from section 8.8 of the project description are imple
 | ITN-20, ITN-21 | GET `/itineraries/public/search`, GET `/itineraries/public/:id`, POST `/itineraries/:id/clone` |
 | ITN-25 | GET `/itineraries/:id/hotels` (corrected requirement ID) |
 | ITN-26 | GET `/itineraries/:id/flights` |
+| ITN-27 (Optional) | POST `/itineraries/:id/bookings`, DELETE `/itineraries/:id/bookings/:bookingType/:bookingId` |
 
-ITN-27 booking attachment and ITN-28 PDF export are optional and are not implemented.
+ITN-27 booking attachment is optional. The owner-only `POST /api/itineraries/:id/bookings` accepts `{ "bookingType": "flight" | "hotel", "bookingId": "..." }`, requires an owned confirmed/completed booking, and attaches it to matching itinerary day(s). `DELETE /api/itineraries/:id/bookings/:bookingType/:bookingId` removes the link. Itinerary reads for the owner include booking IDs and matching day IDs; public itinerary reads never expose booking links. ITN-28 PDF export is optional and has an owner-only endpoint at `GET /api/itineraries/:id/pdf`; the owner itinerary editor exposes a download action. Preview/demo mode uses the browser print dialog, where the traveler can choose Save as PDF. The PDF route is implemented by `ItinerariesController.pdf` and `ItinerariesService.getPdf`.
 
 ## Run and verify
 

@@ -1,5 +1,6 @@
 import { HotelBookingsService } from './hotel-bookings.service.js';
 import { HotelBookingStatus } from './hotel-booking.schema.js';
+import { Types } from 'mongoose';
 
 describe('HotelBookingsService lifecycle', () => {
   it('completes confirmed reservations after checkout', async () => {
@@ -109,5 +110,68 @@ describe('HotelBookingsService lifecycle', () => {
     expect(result.groups.upcoming).toEqual([bookingsPage[0]]);
     expect(result.groups.past).toEqual([bookingsPage[1]]);
     expect(result.groups.cancelled).toEqual([bookingsPage[2]]);
+  });
+
+  it('expires stale room holds transactionally and releases their room-night locks', async () => {
+    const row = { _id: new Types.ObjectId('507f1f77bcf86cd799439011') };
+    const updateOne = vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) });
+    const deleteMany = vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ deletedCount: 2 }) });
+    const bookings = {
+      find: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([row]) }),
+        }),
+      }),
+      updateOne,
+    };
+    const locks = { deleteMany };
+    const withTransaction = vi.fn(async (callback: () => Promise<void>) => callback());
+    const endSession = vi.fn().mockResolvedValue(undefined);
+    const connection = { startSession: vi.fn().mockResolvedValue({ withTransaction, endSession }) };
+    const service = new HotelBookingsService(
+      bookings as never, locks as never, {} as never, {} as never, {} as never,
+      {} as never, connection as never, {} as never, {} as never,
+    );
+
+    await service.sweepExpiredHolds();
+
+    expect(bookings.find).toHaveBeenCalledWith({
+      status: HotelBookingStatus.HELD, holdExpiresAt: { $lte: expect.any(Date) },
+    });
+    expect(updateOne).toHaveBeenCalledWith(
+      { _id: row._id, status: HotelBookingStatus.HELD, holdExpiresAt: { $lte: expect.any(Date) } },
+      { $set: { status: HotelBookingStatus.EXPIRED } },
+      expect.objectContaining({ session: expect.any(Object) }),
+    );
+    expect(deleteMany).toHaveBeenCalledWith({ bookingId: row._id }, expect.objectContaining({ session: expect.any(Object) }));
+    expect(withTransaction).toHaveBeenCalledOnce();
+    expect(endSession).toHaveBeenCalledOnce();
+  });
+
+  it('keeps room locks when an expired-hold update loses a concurrent state race', async () => {
+    const row = { _id: new Types.ObjectId('507f1f77bcf86cd799439011') };
+    const bookings = {
+      find: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([row]) }),
+        }),
+      }),
+      updateOne: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 0 }) }),
+    };
+    const locks = { deleteMany: vi.fn() };
+    const session = {
+      withTransaction: async (callback: () => Promise<void>) => callback(),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const connection = { startSession: vi.fn().mockResolvedValue(session) };
+    const service = new HotelBookingsService(
+      bookings as never, locks as never, {} as never, {} as never, {} as never,
+      {} as never, connection as never, {} as never, {} as never,
+    );
+
+    await service.sweepExpiredHolds();
+
+    expect(locks.deleteMany).not.toHaveBeenCalled();
+    expect(session.endSession).toHaveBeenCalledOnce();
   });
 });

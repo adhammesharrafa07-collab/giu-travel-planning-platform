@@ -21,10 +21,11 @@ export type Transport = Money & { fromDayId: string; toDayId: string; mode?: str
 export type Activity = { _id: string; title: string; description: string; time: string | null; images: { _id: string; imageUrl: string }[] };
 export type Day = { _id: string; cityId: string; notes: string; date: string; order: number; activities: Activity[]; budgets: Entry[] };
 export type Group = { cityId: string; dayIds: string[]; checkIn: string; checkOut: string };
+export type BookingLink = { bookingType: "flight" | "hotel"; bookingId: string; dayIds: string[] };
 export type TripInput = { title: string; countryCodes: string[]; startDate: string; visibility: "private" | "public" };
 export type Trip = TripInput & {
   _id: string; countryCode: string; ownerId: string; authorName?: string; clonedFrom: string | null;
-  originalAuthorId: string | null; originalAuthorName?: string; days: Day[]; transportCosts: Transport[];
+  originalAuthorId: string | null; originalAuthorName?: string; days: Day[]; transportCosts: Transport[]; bookings?: BookingLink[];
   cityGroups: Group[]; updatedAt: string; dayCount?: number;
 };
 export type Filters = { q: string; countryCode: string; cityId: string; duration: number };

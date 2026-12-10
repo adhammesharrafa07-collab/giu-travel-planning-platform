@@ -62,7 +62,8 @@ export class AuthService {
     });
 
     if (verificationToken) {
-      try { await this.mailService!.sendVerification(email, `${process.env.PUBLIC_API_URL ?? 'http://localhost:3001'}/api/auth/verify-email?token=${verificationToken}`); }
+      const frontendUrl = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+      try { await this.mailService!.sendVerification(email, `${frontendUrl}/verify-email?token=${verificationToken}`); }
       catch (error) { await this.usersService.deleteById(user._id.toString()); throw error; }
     }
     const userObject = user.toObject();

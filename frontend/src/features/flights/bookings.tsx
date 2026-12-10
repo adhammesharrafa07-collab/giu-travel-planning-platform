@@ -89,6 +89,14 @@ export function BookingScreen({ id }: { id: string }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    const key = `flight-change-notice:${id}`;
+    const message = window.sessionStorage.getItem(key);
+    if (message) {
+      setNotice(message);
+      window.sessionStorage.removeItem(key);
+    }
+  }, [id]);
 
   const holdSeconds = booking ? Math.max(0, Math.ceil((Date.parse(booking.holdExpiresAt) - now) / 1000)) : 0;
   const held = booking?.status === 'held' && holdSeconds > 0;
@@ -159,6 +167,14 @@ export function BookingScreen({ id }: { id: string }) {
           <h2>{index === 0 ? 'Outbound' : 'Return'}</h2>
           {leg.flightId ? <FlightRoute flight={leg.flightId} /> : <p>Flight details unavailable.</p>}
           <p>{label(leg.cabinClass)} · {leg.seatCount} seats · {money(leg.unitPrice, booking.currency)} full fare per passenger · {money(leg.baggageFee, booking.currency)} extra baggage</p>
+          {booking.status === 'confirmed' && booking.legs.every((item) => item.flightId && item.flightId.status === 'scheduled' && Date.parse(item.flightId.departureTime) > now) && leg.flightId && <Link className="flight-button secondary" href={`/flights?${new URLSearchParams({
+            originAirportId: String(index === 0 ? leg.flightId.originAirportId._id : leg.flightId.destinationAirportId._id),
+            destinationAirportId: String(index === 0 ? leg.flightId.destinationAirportId._id : leg.flightId.originAirportId._id),
+            departureDate: leg.flightId.departureLocalDate ?? leg.flightId.departureTime.slice(0, 10),
+            cabinClass: leg.cabinClass, adults: String(booking.passengers.filter((p) => p.passengerType === 'adult').length),
+            children: String(booking.passengers.filter((p) => p.passengerType === 'child').length), infants: String(booking.passengers.filter((p) => p.passengerType === 'infant').length),
+            changeBookingId: booking._id, changeLegIndex: String(index),
+          })}`}>Change this flight</Link>}
         </div>)}
         <h2>Passengers</h2>
         <ul className="flight-passengers">{booking.passengers.map((passenger, index) => <li key={index}>

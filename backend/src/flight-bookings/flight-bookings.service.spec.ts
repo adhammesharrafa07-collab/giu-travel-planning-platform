@@ -1,7 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
+import { Types } from 'mongoose';
 import { FlightBookingsService } from './flight-bookings.service.js';
 import { FlightBooking } from './schemas/flight-booking.schema.js';
+import { FlightChange, FlightChangeStatus } from './schemas/flight-change.schema.js';
 import { FlightsService } from '../flights/flights.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
@@ -12,6 +14,7 @@ describe('FlightBookingsService', () => {
   let bookingModel: Record<string, ReturnType<typeof vi.fn>>;
   let flightsService: Record<string, ReturnType<typeof vi.fn>>;
   let refundsService: Record<string, ReturnType<typeof vi.fn>>;
+  let flightChangeModel: Record<string, ReturnType<typeof vi.fn>>;
 
   const query = (value: unknown) => ({ exec: vi.fn().mockResolvedValue(value) });
 
@@ -23,13 +26,17 @@ describe('FlightBookingsService', () => {
     };
     flightsService = {
       confirmHeldSeats: vi.fn().mockResolvedValue(undefined),
+      releaseHeldSeats: vi.fn().mockResolvedValue(undefined),
+      releaseConfirmedSeats: vi.fn().mockResolvedValue(undefined),
       findById: vi.fn(),
     };
+    flightChangeModel = { findOne: vi.fn(), create: vi.fn(), findById: vi.fn() };
     refundsService = { calculateRefundForBooking: vi.fn(), requestForBooking: vi.fn() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FlightBookingsService,
         { provide: getModelToken(FlightBooking.name), useValue: bookingModel },
+        { provide: getModelToken(FlightChange.name), useValue: flightChangeModel },
         { provide: FlightsService, useValue: flightsService },
         { provide: NotificationsService, useValue: {} },
         { provide: AuditLogsService, useValue: {} },
@@ -42,6 +49,105 @@ describe('FlightBookingsService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('returns currently reserved seat numbers for seat selection', async () => {
+    const flightId = '507f1f77bcf86cd799439012';
+    const toArray = vi.fn().mockResolvedValue([{ seatNumber: '1a' }, { seatNumber: '2B' }]);
+    const find = vi.fn().mockReturnValue({ toArray });
+    const collection = vi.fn().mockReturnValue({ find });
+    bookingModel.db = { collection };
+    flightsService.findById.mockResolvedValue({ _id: flightId });
+
+    await expect(service.getReservedSeats(flightId)).resolves.toEqual({ flightId, reservedSeats: ['1A', '2B'] });
+    expect(collection).toHaveBeenCalledWith('flightseatreservations');
+    expect(find).toHaveBeenCalledWith({ flightId: expect.anything() }, { projection: { _id: 0, seatNumber: 1 } });
+  });
+
+  it('quotes a confirmed change only for a replacement on the same route and cabin', async () => {
+    const userId = '507f1f77bcf86cd799439010';
+    const bookingId = '507f1f77bcf86cd799439011';
+    const oldFlightId = '507f1f77bcf86cd799439012';
+    const newFlightId = '507f1f77bcf86cd799439013';
+    const booking = {
+      _id: bookingId, userId, status: 'confirmed', currency: 'USD', totalPrice: 240,
+      legs: [{ flightId: oldFlightId, cabinClass: 'economy', seatCount: 1, unitPrice: 200, baggageFee: 40 }],
+      passengers: [{ passengerType: 'adult', extraBagWeightsKg: [10] }],
+    };
+    const airportA = '507f1f77bcf86cd799439020';
+    const airportB = '507f1f77bcf86cd799439021';
+    const currentFlight = { departureTime: new Date(Date.now() + 86_400_000), originAirportId: airportA, destinationAirportId: airportB };
+    const replacementFlight = {
+      _id: newFlightId, status: 'scheduled', departureTime: new Date(Date.now() + 172_800_000),
+      originAirportId: airportA, destinationAirportId: airportB, airlineId: { baggagePolicy: { extraBagPrice: 40, maxExtraBagsPerPassenger: 1 } },
+      cabins: [{ class: 'economy', availableSeats: 2, currency: 'USD', price: 250, maxWeightKgPerBag: 20 }],
+    };
+    bookingModel.find.mockReturnValueOnce(query([]));
+    bookingModel.findOne.mockReturnValueOnce(query(booking));
+    flightsService.findById.mockResolvedValueOnce(currentFlight).mockResolvedValueOnce(replacementFlight);
+
+    await expect(service.quoteConfirmedFlightChange(bookingId, userId, 0, newFlightId)).resolves.toMatchObject({
+      oldTotal: 240, newTotal: 290, difference: 50, currency: 'USD', cabin: { class: 'economy' },
+    });
+  });
+
+  it('applies a paid change, transfers seat inventory and stores the new booking total', async () => {
+    const bookingId = new Types.ObjectId('507f1f77bcf86cd799439011');
+    const oldFlightId = new Types.ObjectId('507f1f77bcf86cd799439012');
+    const replacementFlightId = new Types.ObjectId('507f1f77bcf86cd799439013');
+    const changeId = new Types.ObjectId('507f1f77bcf86cd799439014');
+    const paymentId = new Types.ObjectId('507f1f77bcf86cd799439015');
+    const userId = new Types.ObjectId('507f1f77bcf86cd799439016');
+    const change = {
+      _id: changeId, bookingId, userId, legIndex: 0, status: FlightChangeStatus.AWAITING_PAYMENT,
+      expiresAt: new Date(Date.now() + 60_000),
+      previousLeg: { flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'USD' },
+      replacementLeg: { flightId: replacementFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 120, baggageFee: 0, currency: 'USD' },
+      newTotal: 240, difference: 40, save: vi.fn().mockResolvedValue(undefined),
+    };
+    const booking = {
+      _id: bookingId, userId, status: 'confirmed', totalPrice: 200,
+      legs: [{ flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'USD' }],
+      selectedSeats: [{ flightId: oldFlightId, seatNumber: '1A' }],
+    };
+    const updated = { ...booking, totalPrice: 240, legs: [{ ...change.replacementLeg }] };
+    const deleteMany = vi.fn().mockResolvedValue({ deletedCount: 2 });
+    (service as unknown as { auditLogsService: { log: () => Promise<void> } }).auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
+    bookingModel.db = { collection: vi.fn().mockReturnValue({ deleteMany }) };
+    flightChangeModel.findById.mockReturnValue(query(change));
+    bookingModel.findOne.mockReturnValue(query(booking));
+    bookingModel.findOneAndUpdate = vi.fn().mockReturnValue(query(updated));
+    vi.spyOn(service as unknown as { buildPoliciesSnapshot: (legs: unknown[]) => Promise<unknown> }, 'buildPoliciesSnapshot')
+      .mockResolvedValue({ legs: ['updated-policy'] });
+
+    await expect(service.applyConfirmedFlightChange(String(changeId), String(paymentId))).resolves.toEqual(updated);
+
+    expect(flightsService.confirmHeldSeats).toHaveBeenCalledWith(String(replacementFlightId), 'economy', 2);
+    expect(bookingModel.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: bookingId, status: 'confirmed', 'legs.0.flightId': oldFlightId }),
+      { $set: expect.objectContaining({ 'legs.0': expect.objectContaining({ flightId: replacementFlightId }), totalPrice: 240, policiesSnapshot: { legs: ['updated-policy'] } }) },
+      { returnDocument: 'after' },
+    );
+    expect(flightsService.releaseConfirmedSeats).toHaveBeenCalledWith(String(oldFlightId), 'economy', 2);
+    expect(deleteMany).toHaveBeenCalledWith({ bookingId, flightId: oldFlightId });
+    expect(change).toMatchObject({ status: FlightChangeStatus.APPLIED, paymentId, appliedAt: expect.any(Date) });
+  });
+
+  it('marks an expired fare change expired and releases its replacement seat hold', async () => {
+    const change = {
+      _id: new Types.ObjectId('507f1f77bcf86cd799439014'),
+      status: FlightChangeStatus.AWAITING_REFUND,
+      expiresAt: new Date(0),
+      replacementLeg: { flightId: new Types.ObjectId('507f1f77bcf86cd799439013'), cabinClass: 'economy', seatCount: 1 },
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    flightChangeModel.findById.mockReturnValue(query(change));
+
+    await expect(service.failConfirmedFlightChange(String(change._id))).resolves.toBe(change);
+
+    expect(flightsService.releaseHeldSeats).toHaveBeenCalledWith(String(change.replacementLeg.flightId), 'economy', 1);
+    expect(change.status).toBe(FlightChangeStatus.EXPIRED);
+    expect(change.save).toHaveBeenCalledOnce();
   });
 
   it('completes a confirmed multi-leg booking only after every flight arrives', async () => {

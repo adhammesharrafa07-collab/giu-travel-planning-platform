@@ -1,6 +1,6 @@
 import { ApiRequestError, demoMode } from '@/lib/api';
 import { fetchWithSession } from '@/lib/session-fetch';
-import { duration, type Airport, type Booking, type Flight, type History, type HoldInput, type Intent, type Pagination, type Payment, type PolicySnapshot, type Quote, type Refund, type Search } from './model';
+import { duration, type Airport, type Booking, type ChangeQuote, type FlightChangeIntent, type Flight, type History, type HoldInput, type Intent, type Pagination, type Payment, type PolicySnapshot, type Quote, type Refund, type Search } from './model';
 import { flightFixtures, fixtureAirports, mockBookings } from './fixtures';
 
 const base = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api').replace(/\/$/, '');
@@ -48,6 +48,7 @@ const paymentPath = (id: string) => `/payments/${encodeURIComponent(id)}`;
 
 export const flightsApi = {
   airports: () => demoMode ? Promise.resolve(fixtureAirports) : json<Airport[]>('/airports'),
+  reservedSeats: (flightId: string) => demoMode ? Promise.resolve([] as string[]) : json<{ flightId: string; reservedSeats: string[] }>(`/flight-bookings/seats/${encodeURIComponent(flightId)}`).then(result => result.reservedSeats),
   async search(input: Search, outboundPage: number, inboundPage: number): Promise<SearchResults> {
     if (demoMode) return searchDemo(input, outboundPage, inboundPage);
     const params = new URLSearchParams(Object.entries(input).filter(([, value]) => value !== '').map(([key, value]) => [key, String(value)]));
@@ -79,6 +80,8 @@ export const flightsApi = {
   verify: (id: string) => json(`${paymentPath(id)}/confirm`, {}),
   retry: (id: string) => json<Intent>(`${paymentPath(id)}/retry`, {}),
   quote: (id: string) => demoMode ? mockBookings.quote(id) : json<Quote>(`${bookingPath(id)}/refund-quote`),
+  quoteConfirmedChange: (id: string, legIndex: number, flightId: string) => demoMode ? mockBookings.quoteChange(id, legIndex, flightId) : json<ChangeQuote>(`/flight-bookings/${encodeURIComponent(id)}/confirmed-changes/quote`, { legIndex, flightId }),
+  confirmedChange: (id: string, legIndex: number, flightId: string, idempotencyKey: string) => demoMode ? mockBookings.confirmChange(id, legIndex, flightId) : json<FlightChangeIntent>(`/flight-bookings/${encodeURIComponent(id)}/confirmed-changes`, { legIndex, flightId, idempotencyKey }),
   cancel: (id: string, expectedRefundAmount: number) => demoMode
     ? mockBookings.cancel(id, expectedRefundAmount)
     : json<Refund | { cancelled: true; refundAmount: 0; currency: string } | null>(`${bookingPath(id)}/cancel-confirmed`, { confirm: true, expectedRefundAmount }),
@@ -97,11 +100,22 @@ export const flightsApi = {
   },
   async refund(id: string) {
     if (demoMode) return mockBookings.refund(id);
+    const matches: Refund[] = [];
     for (let page = 1; ; page++) {
       const result = await json<{ items: Refund[]; pagination: Pagination }>(`/refunds?page=${page}&limit=100`);
-      const match = result.items.find((item) => item.bookingId === id && (!item.bookingType || item.bookingType === 'flight'));
-      if (match || page >= result.pagination.totalPages) return match;
+      matches.push(...result.items.filter((item) => item.bookingId === id && (!item.bookingType || item.bookingType === 'flight')));
+      if (page >= result.pagination.totalPages) break;
     }
+    const latestCancellation = matches.find((item) => !item.reason?.startsWith('flight_change:'));
+    if (!latestCancellation) return undefined;
+    const group = matches.filter((item) => item.reason === latestCancellation.reason);
+    return {
+      ...latestCancellation,
+      amount: group.reduce((sum, item) => sum + item.amount, 0),
+      status: group.some((item) => ['pending', 'processing'].includes(item.status)) ? 'processing'
+        : group.some((item) => item.status === 'failed') ? 'failed' : latestCancellation.status,
+      refunds: group,
+    };
   },
   async ticket(id: string) {
     return demoMode ? mockBookings.ticket(id) : (await request(`${bookingPath(id)}/e-ticket`)).blob();

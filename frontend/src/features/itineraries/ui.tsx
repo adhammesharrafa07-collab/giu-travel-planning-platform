@@ -1,13 +1,17 @@
 "use client";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ApiRequestError } from "@/lib/api";
+import { ApiRequestError, api, demoMode } from "@/lib/api";
 import { loginHref, isAuthenticationError } from "@/lib/auth";
 import { PrivateResourceFeedback } from "@/components/private-resource-feedback";
 import { itineraries, tripPath, type Mutation } from "./api";
 import { categories, cities, cityName, countries, countryName, currencies, money, type Category, type Entry, type Filters, type Result, type Summary, type Trip, type TripInput } from "./model";
 import { FlightSearch, HotelSearch } from "./search";
+import { flightsApi } from "@/features/flights/api";
+import type { Booking as FlightBooking } from "@/features/flights/model";
+import { hotelApi, type HotelBooking } from "@/lib/hotels";
 
 type Save = (action: Mutation) => Promise<Trip | undefined>;
 const value = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
@@ -18,6 +22,7 @@ const options = (rows: readonly (readonly [string, string, ...string[]])[]) =>
 function ErrorText({ error }: { error: unknown }) {
   return error ? <p className="trip-error" role="alert">{error instanceof Error ? error.message : "Try again."}</p> : null;
 }
+const errorText = (error: unknown) => error instanceof Error ? error.message : "Try again.";
 export function Pager({ page, total, setPage }: { page: number; total: number; setPage: (page: number) => void }) {
   return total > 1 ? <nav className="trip-actions" aria-label="Pages">
     <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>{page} of {total}</span>
@@ -64,6 +69,7 @@ export function TripList({ pub = false }: { pub?: boolean }) {
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState<unknown>();
   const [page, setPage] = useState(1);
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set());
   const [attempt, retry] = useState(0);
   const [filters, setFilters] = useState<Filters>({ q: "", duration: 0, countryCode: "", cityId: "" });
   useEffect(() => {
@@ -75,6 +81,24 @@ export function TripList({ pub = false }: { pub?: boolean }) {
     );
     return () => { active = false; };
   }, [filters, page, pub, attempt]);
+  useEffect(() => {
+    if (!pub) return;
+    let active = true;
+    itineraries.favoriteList().then(data => { if (active) setFavoriteIds(new Set(data.results.map(trip => trip._id))); }).catch(() => { if (active) setFavoriteIds(new Set()); });
+    return () => { active = false; };
+  }, [pub, attempt]);
+  async function toggleFavorite(trip: Trip) {
+    try { await api.currentUser(); }
+    catch (cause) {
+      if (isAuthenticationError(cause)) { router.push(loginHref(href(trip._id, true))); return; }
+      setError(cause); return;
+    }
+    const favorite = !favoriteIds.has(trip._id);
+    try {
+      await itineraries.setFavorite(trip._id, favorite);
+      setFavoriteIds(current => { const next = new Set(current); if (favorite) next.add(trip._id); else next.delete(trip._id); return next; });
+    } catch (cause) { setError(cause); }
+  }
   return <><h1>{pub ? "Explore itineraries" : "My itineraries"}</h1>
     {pub && <section className="trip-panel"><Form label="Search itineraries" save={async (data) => {
       setFilters({ q: value(data, "q"), duration: Number(value(data, "duration")), countryCode: value(data, "country"), cityId: value(data, "city") });
@@ -95,6 +119,7 @@ export function TripList({ pub = false }: { pub?: boolean }) {
       <div className="trip-grid">{result.results.map((trip) => <article key={trip._id} className="trip-panel">
         <h2><Link href={href(trip._id, pub)}>{trip.title}</Link></h2>
         <p>{codes(trip).map(countryName).join(", ")}</p><p>{trip.startDate} · {trip.dayCount ?? trip.days.length} days · {trip.visibility === "public" ? "Public" : "Private"}</p>
+        {pub && <button type="button" aria-pressed={favoriteIds.has(trip._id)} onClick={() => void toggleFavorite(trip)}>{favoriteIds.has(trip._id) ? "♥ Saved" : "♡ Save itinerary"}</button>}
       </article>)}</div>
       <Pager page={page} total={result.pagination.totalPages} setPage={setPage} />
     </>}
@@ -151,6 +176,67 @@ function PhotoForm({ path, save }: { path: string; save: Save }) {
     return save({ method: "POST", path, body: data });
   }}><label>Image <small>JPG or PNG, up to 5 MB</small><input name="file" type="file" required accept="image/jpeg,image/png" /></label></Form>;
 }
+function BookingAttachments({ trip, save }: { trip: Trip; save: Save }) {
+  const [flights, setFlights] = useState<FlightBooking[]>([]);
+  const [hotels, setHotels] = useState<HotelBooking[]>([]);
+  const [selection, setSelection] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const firstFlights = await flightsApi.history(1);
+        const flightPages = await Promise.all(Array.from({ length: Math.max(0, firstFlights.pagination.totalPages - 1) }, (_, index) => flightsApi.history(index + 2)));
+        const flightRows = [firstFlights, ...flightPages].flatMap(page => [...page.groups.upcoming, ...page.groups.past]).filter(booking => booking.status === "confirmed" || booking.status === "completed");
+        const firstHotels = await hotelApi.bookings(1);
+        const hotelPages = await Promise.all(Array.from({ length: Math.max(0, firstHotels.pagination.totalPages - 1) }, (_, index) => hotelApi.bookings(index + 2)));
+        const hotelRows = [firstHotels, ...hotelPages].flatMap(page => page.items).filter(booking => booking.status === "confirmed" || booking.status === "completed");
+        if (active) { setFlights(flightRows); setHotels(hotelRows); setLoaded(true); }
+      } catch (cause) { if (active) { setError(errorText(cause)); setLoaded(true); } }
+    }
+    void load();
+    return () => { active = false; };
+  }, [trip._id]);
+  const attachments = trip.bookings ?? [];
+  const attached = new Set(attachments.map(item => `${item.bookingType}:${item.bookingId}`));
+  const tripDates = new Set(trip.days.map(day => day.date));
+  const flightChoices = flights.filter(item => !attached.has(`flight:${item._id}`) && item.legs.some(leg => leg.flightId && tripDates.has(leg.flightId.departureLocalDate ?? leg.flightId.departureTime.slice(0, 10))));
+  const hotelChoices = hotels.filter(item => !attached.has(`hotel:${item._id ?? item.id ?? ""}`) && tripDates.has(item.checkIn.slice(0, 10)));
+  async function attach(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const [bookingType, bookingId] = selection.split(":");
+    if (!bookingType || !bookingId) return;
+    setBusy(true); setError("");
+    try {
+      const updated = await save({ method: "POST", path: tripPath(trip._id) + "/bookings", body: { bookingType, bookingId } });
+      if (updated?.bookings) setSelection("");
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  }
+  return <section className="trip-panel trip-stack"><h2>Confirmed bookings</h2>
+    {!attachments.length && <p>No bookings attached to this itinerary.</p>}
+    {attachments.map(item => <div className="trip-item" key={`${item.bookingType}:${item.bookingId}`}>
+      <p>{item.bookingType === "flight" ? "Flight" : "Hotel"} booking · {item.bookingId} · {item.dayIds.map(dayId => trip.days.find(day => day._id === dayId)?.date ?? "day removed").join(", ")}</p>
+      <button type="button" className="trip-danger" disabled={busy} onClick={async () => {
+        setBusy(true); setError("");
+        try { await save({ method: "DELETE", path: tripPath(trip._id) + "/bookings/" + item.bookingType + "/" + encodeURIComponent(item.bookingId) }); }
+        catch (cause) { setError(errorText(cause)); }
+        finally { setBusy(false); }
+      }}>Remove attached booking</button>
+    </div>)}
+    {!loaded ? <p role="status">Loading confirmed bookings…</p> : <>{!flightChoices.length && !hotelChoices.length && <p>No confirmed bookings match the dates in this itinerary.</p>}<form className="trip-form" onSubmit={attach}>
+      <label>Confirmed booking<select required value={selection} onChange={event => setSelection(event.target.value)}>
+        <option value="">Choose a confirmed booking</option>
+        {flightChoices.map(item => <option key={`flight:${item._id}`} value={`flight:${item._id}`}>Flight · {item.bookingReference ?? item._id} · {money(item.totalPrice, item.currency)}</option>)}
+        {hotelChoices.map(item => { const hotel = typeof item.hotelId === "string" ? item.hotelId : item.hotelId.name; return <option key={`hotel:${item._id ?? item.id}`} value={`hotel:${item._id ?? item.id}`}>Hotel · {hotel} · {money(item.quotedTotal, item.currency)}</option>; })}
+      </select></label>
+      <button disabled={busy || !selection}>{busy ? "Saving…" : "Attach booking to matching itinerary day(s)"}</button>
+    </form></>}
+    {error && <ErrorText error={error} />}
+  </section>;
+}
 const originalTotals = (entries: { amount: string; currency: string }[]) => {
   const totals = new Map<string, number>();
   for (const entry of entries) totals.set(entry.currency, (totals.get(entry.currency) ?? 0) + Number(entry.amount));
@@ -159,7 +245,24 @@ const originalTotals = (entries: { amount: string; currency: string }[]) => {
 function PublicControls({ trip, save }: { trip: Trip; save: Save }) {
   const router = useRouter();
   const [reported, setReported] = useState(false);
+  const [favorite, setFavorite] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [favoriteError, setFavoriteError] = useState("");
+  useEffect(() => {
+    let active = true;
+    itineraries.favoriteList().then(result => { if (active) setFavorite(result.results.some(item => item._id === trip._id)); }).catch(() => { if (active) setFavorite(false); });
+    return () => { active = false; };
+  }, [trip._id]);
   return <section className="trip-panel trip-stack">
+    {favoriteError && <p role="alert">{favoriteError}</p>}
+    <button disabled={favoriteBusy} onClick={async () => {
+      try { await api.currentUser(); }
+      catch (error) { if (isAuthenticationError(error)) { router.push(loginHref(href(trip._id, true))); return; } setFavoriteError(errorText(error)); return; }
+      setFavoriteBusy(true);
+      try { const next = !favorite; await itineraries.setFavorite(trip._id, next); setFavorite(next); setFavoriteError(""); }
+      catch (error) { setFavoriteError(errorText(error)); }
+      finally { setFavoriteBusy(false); }
+    }}>{favoriteBusy ? "Saving…" : favorite ? "♥ Saved itinerary" : "♡ Save itinerary"}</button>
     <button onClick={async () => {
       const clone = await save({ method: "POST", path: tripPath(trip._id) + "/clone" });
       if (clone) router.push(href(clone._id));
@@ -192,6 +295,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
   const [currency, setCurrency] = useState("USD");
   const [summary, setSummary] = useState<Summary>();
   const [rateError, setRateError] = useState<unknown>();
+  const [pdfBusy, setPdfBusy] = useState(false);
   const path = tripPath(id);
 
   useEffect(() => {
@@ -236,6 +340,20 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
       else setError(error);
     } finally { setBusy(false); }
   };
+  async function downloadPdf() {
+    setError(undefined);
+    if (demoMode) { window.print(); return; }
+    setPdfBusy(true);
+    try {
+      const blob = await itineraries.pdf(id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url; anchor.download = `itinerary-${id}.pdf`;
+      document.body.append(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (cause) { setError(cause); }
+    finally { setPdfBusy(false); }
+  }
   if (loadError) return <><PrivateResourceFeedback error={loadError} resource="itinerary" returnTo={href(id, pub)} /><button onClick={() => retry(attempt + 1)}>Try again</button></>;
   if (!trip) return <p role="status">Loading itinerary…</p>;
 
@@ -251,6 +369,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
     </MoneyForm>;
   return <>
     <header><h1>{trip.title}</h1><p>{codes(trip).map(countryName).join(", ")} · {trip.startDate} · {trip.visibility === "public" ? "Public" : "Private"}</p>
+      {!pub && <div className="trip-actions"><button type="button" onClick={() => void downloadPdf()} disabled={pdfBusy}>{pdfBusy ? "Preparing PDF…" : demoMode ? "Print / Save as PDF" : "Download itinerary PDF"}</button></div>}
       {pub && <p>Author {trip.authorName || trip.ownerId}</p>}
       {trip.clonedFrom && <p>Cloned from <Link href={href(trip.clonedFrom, true)}>the original itinerary</Link>{trip.originalAuthorName ? " by " + trip.originalAuthorName : trip.originalAuthorId ? " by " + trip.originalAuthorId : ""}</p>}
     </header>
@@ -271,6 +390,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
           : originalTotals(trip.days.flatMap((day) => day.budgets).filter((entry) => entry.category === code)) || "—"}</dd>
       </div>)}<div><dt>Intercity transport</dt><dd>{summary ? money(summary.transportTotal, summary.currency) : originalTotals(trip.transportCosts) || "—"}</dd></div></dl>
     </section>
+    {!pub && <BookingAttachments trip={trip} save={save} />}
     {!trip.days.length && <p>No days have been added.</p>}
     {trip.cityGroups.map((group) => {
       const days = trip.days.filter((day) => group.dayIds.includes(day._id));
@@ -303,8 +423,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
               return <div className="trip-item" key={activity._id}>
                 <strong>{activity.title}</strong>{activity.time && <span> · {activity.time}</span>}{activity.description && <p>{activity.description}</p>}{cost && <p>Cost {money(cost.amount, cost.currency)}</p>}
                 <div className="trip-photos">{activity.images.map((image) => <div key={image._id}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={image.imageUrl} alt={activity.title} loading="lazy" />
+                  <Image src={image.imageUrl} width={1280} height={960} unoptimized alt={activity.title} loading="lazy" />
                   {!pub && <Remove name="image" path={activityPath + "/images/" + image._id} save={save} />}
                 </div>)}</div>
                 {!pub && <details><summary>Edit activity, photos or expenses</summary>

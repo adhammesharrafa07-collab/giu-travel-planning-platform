@@ -53,6 +53,11 @@ export async function createMember8Fixture({ logger = false, overrides, recordRe
     );
     app.useGlobalFilters(new HttpExceptionFilter());
     app.use(cookieParser());
+    // Match the real backend so the disposable API also supports a live-mode browser preview.
+    app.enableCors({
+      origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+      credentials: true,
+    });
     const document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder()
