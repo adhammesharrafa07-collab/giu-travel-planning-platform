@@ -5,9 +5,9 @@ export type Airport = { _id: string; code: string; name: string; city: string; c
 export type BaggagePolicy = { carryOnAllowanceKg: number; checkedBaggageAllowanceKg: number; extraBagPrice: number; maxExtraBagsPerPassenger: number; currency: string };
 export type CancellationPolicy = { rules: { hoursBeforeDeparture: number; refundPercentage: number }[] };
 export type Terms = { baggagePolicy?: BaggagePolicy | null; cancellationPolicy?: CancellationPolicy | null };
-export type Cabin = { class: CabinClass; price: number; currency: string; availableSeats: number; freeBaggageCount: number; maxWeightKgPerBag: number };
+export type Cabin = { class: CabinClass; capacity: number; price: number; currency: string; availableSeats: number; freeBaggageCount: number; maxWeightKgPerBag: number };
 export type Flight = {
-  _id: string; flightNumber: string; departureTime: string; arrivalTime: string;
+  _id: string; flightNumber: string; departureTime: string; departureLocalDate?: string; arrivalTime: string;
   airlineId: Terms & { name: string; isActive?: boolean };
   originAirportId: Airport; destinationAirportId: Airport; cabins: Cabin[];
   status: 'scheduled' | 'departed' | 'cancelled';
@@ -19,7 +19,7 @@ export type Search = Party & {
 };
 export type Passenger = { passengerType: PassengerType; firstName: string; lastName: string; passportNumber: string; nationality: string; dateOfBirth: string; extraBagWeightsKg: number[] };
 export type Selection = { flightId: string; cabinClass: CabinClass };
-export type HoldInput = { legs: (Selection & { seatCount: number })[]; passengers: Passenger[] };
+export type HoldInput = { legs: (Selection & { seatCount: number })[]; passengers: Passenger[]; selectedSeats?: { flightId: string; passengerIndex: number; seatNumber: string }[] };
 export type Booking = {
   _id: string; status: 'held' | 'confirmed' | 'completed' | 'cancelled' | 'expired' | 'failed';
   passengers: Passenger[];
@@ -31,7 +31,9 @@ export type PolicySnapshot = { legs: (Terms & { flightId: string; airlineName: s
 export type Payment = { _id: string; status: string; failureMessage?: string; idempotencyKey?: string | null };
 export type Intent = { payment: Payment; clientSecret: string | null };
 export type Quote = { amount: number; currency: string };
-export type Refund = Quote & { _id: string; bookingId: string; bookingType?: string; status: string };
+export type ChangeQuote = { bookingId: string; legIndex: number; flight: Flight; cabinClass: CabinClass; oldTotal: number; newTotal: number; difference: number; currency: string };
+export type FlightChangeIntent = { change: { _id: string; status: string }; payment?: Payment; clientSecret: string | null; refunds?: Refund[] };
+export type Refund = Quote & { _id: string; bookingId: string; bookingType?: string; status: string; reason?: string; refunds?: Refund[] };
 export type Pagination = { page: number; totalPages: number };
 export type Group = 'upcoming' | 'past' | 'cancelled' | 'pending';
 export type History = { groups: Record<Group, Booking[]>; pagination: Pagination };

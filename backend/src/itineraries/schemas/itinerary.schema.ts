@@ -67,6 +67,24 @@ export class TransportCost {
 }
 export const TransportCostSchema = SchemaFactory.createForClass(TransportCost);
 
+export enum ItineraryBookingType {
+  FLIGHT = 'flight',
+  HOTEL = 'hotel',
+}
+
+@Schema({ _id: false })
+export class ItineraryBookingLink {
+  @Prop({ required: true, type: String, enum: Object.values(ItineraryBookingType) })
+  bookingType: ItineraryBookingType;
+
+  @Prop({ required: true, type: Types.ObjectId })
+  bookingId: Types.ObjectId;
+
+  @Prop({ type: [Types.ObjectId], default: [] })
+  dayIds: Types.ObjectId[];
+}
+export const ItineraryBookingLinkSchema = SchemaFactory.createForClass(ItineraryBookingLink);
+
 // One parent-owned aggregate: a day reorder/delete and all affected children are
 // committed atomically. Version checks prevent concurrent edits overwriting data.
 @Schema({ timestamps: true, optimisticConcurrency: true })
@@ -88,6 +106,8 @@ export class Itinerary {
   @Prop({ type: [ItineraryDaySchema], default: [] }) days: ItineraryDay[];
   @Prop({ type: [TransportCostSchema], default: [] })
   transportCosts: TransportCost[];
+  @Prop({ type: [ItineraryBookingLinkSchema], default: [] })
+  bookings: ItineraryBookingLink[];
 }
 export type ItineraryDocument = HydratedDocument<Itinerary>;
 export const ItinerarySchema = SchemaFactory.createForClass(Itinerary);

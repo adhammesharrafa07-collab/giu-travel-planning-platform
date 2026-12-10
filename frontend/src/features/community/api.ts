@@ -204,8 +204,8 @@ async function demoRequest(path: string, init: RequestInit): Promise<unknown> {
     const user = await currentDemoUser();
     const key = likeKey(postId, user.id);
     if (method === "GET") return { liked: demoLikes.has(key) };
-    if (method === "POST") { if (!demoLikes.has(key)) { demoLikes.add(key); likeDeltas.set(postId, (likeDeltas.get(postId) ?? 0) + 1); } updateEngagement(postId); await persistDemoData(); return { message: "Post liked successfully." }; }
-    if (method === "DELETE") { if (demoLikes.delete(key)) likeDeltas.set(postId, (likeDeltas.get(postId) ?? 0) - 1); updateEngagement(postId); await persistDemoData(); return { message: "Like removed successfully." }; }
+    if (method === "POST") { if (!demoLikes.has(key)) { demoLikes.add(key); likeDeltas.set(postId, (likeDeltas.get(postId) ?? 0) + 1); } updateEngagement(postId); await persistDemoData(); return { message: "Post liked successfully.", likeCount: findDemoPost(postId).likeCount ?? 0 }; }
+    if (method === "DELETE") { if (demoLikes.delete(key)) likeDeltas.set(postId, (likeDeltas.get(postId) ?? 0) - 1); updateEngagement(postId); await persistDemoData(); return { message: "Like removed successfully.", likeCount: findDemoPost(postId).likeCount ?? 0 }; }
   }
 
   if (parts[0] === "posts" && parts[1] && parts[2] === "comments") {

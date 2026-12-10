@@ -16,6 +16,8 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
 import { HotelBookingsModule } from '../hotel-bookings/hotel-bookings.module.js';
 import { HotelBooking, HotelBookingSchema } from '../hotel-bookings/hotel-booking.schema.js';
+import { FlightChange, FlightChangeSchema } from '../flight-bookings/schemas/flight-change.schema.js';
+import { RefundsModule } from '../refunds/refunds.module.js';
 
 @Module({
   imports: [
@@ -27,8 +29,10 @@ import { HotelBooking, HotelBookingSchema } from '../hotel-bookings/hotel-bookin
       { name: PaymentWebhookEvent.name, schema: PaymentWebhookEventSchema },
       { name: Refund.name, schema: RefundSchema },
       { name: HotelBooking.name, schema: HotelBookingSchema },
+      { name: FlightChange.name, schema: FlightChangeSchema },
     ]),
     FlightBookingsModule,
+    RefundsModule,
     forwardRef(() => HotelBookingsModule),
     FlightsModule,
     UsersModule,

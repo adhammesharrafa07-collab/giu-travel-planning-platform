@@ -26,6 +26,7 @@ import { RefundsService } from '../refunds/refunds.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FLIGHT_HOLD_DURATION_MS } from './flight-bookings.constants.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { FlightChange, FlightChangeDocument, FlightChangeStatus } from './schemas/flight-change.schema.js';
 
 export function passengerTypeAt(dateOfBirth: string, departure: Date): PassengerType {
   const birth = new Date(dateOfBirth);
@@ -74,6 +75,8 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectModel(FlightBooking.name)
     private readonly flightBookingModel: Model<FlightBookingDocument>,
+    @InjectModel(FlightChange.name)
+    private readonly flightChangeModel: Model<FlightChangeDocument>,
     @Inject(forwardRef(() => FlightsService))
     private readonly flightsService: any,
     private readonly notificationsService: NotificationsService,
@@ -93,6 +96,15 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() {
     if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
+
+  async getReservedSeats(flightId: string): Promise<{ flightId: string; reservedSeats: string[] }> {
+    if (!Types.ObjectId.isValid(flightId)) throw new BadRequestException('Invalid flight ID');
+    await this.flightsService.findById(flightId);
+    const reservations = await this.flightBookingModel.db.collection('flightseatreservations')
+      .find({ flightId: new Types.ObjectId(flightId) }, { projection: { _id: 0, seatNumber: 1 } })
+      .toArray();
+    return { flightId, reservedSeats: reservations.map((reservation) => String(reservation.seatNumber).toUpperCase()) };
   }
 
   async createForUser(dto: CreateFlightBookingDto, userId: string) {
@@ -493,6 +505,130 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     ]);
     await this.auditLogsService.log({ actorId: userId, action: 'flight_booking_changed', targetType: 'flight_booking', targetId: String(booking._id), details: { oldFlightId, newFlightId } });
     return booking;
+  }
+
+  async quoteConfirmedFlightChange(bookingId: string, userId: string, legIndex: number, newFlightId: string) {
+    const booking = await this.findByIdForUser(bookingId, userId);
+    if (!booking) throw new NotFoundException('Booking not found');
+    const oldLeg = booking.legs[legIndex];
+    if (booking.status !== FlightBookingStatus.CONFIRMED || !oldLeg) throw new ConflictException('Only a confirmed booking leg can be changed');
+    const departingFlights = await Promise.all(booking.legs.map((leg) => this.flightsService.findById(String(leg.flightId))));
+    if (departingFlights.some((flight) => new Date(flight.departureTime) <= new Date())) throw new ConflictException('A flight cannot be changed after any leg has departed');
+    if (!Types.ObjectId.isValid(newFlightId) || String(oldLeg.flightId) === newFlightId) throw new BadRequestException('Choose a different valid flight');
+    if (booking.legs.some((leg, index) => index !== legIndex && String(leg.flightId) === newFlightId)) throw new BadRequestException('A flight can only appear once in a booking');
+    const [newFlight, currentFlight] = await Promise.all([this.flightsService.findById(newFlightId), Promise.resolve(departingFlights[legIndex])]);
+    if (!currentFlight || newFlight.status !== FlightStatus.SCHEDULED || new Date(newFlight.departureTime) <= new Date()) throw new ConflictException('Replacement flight is not available');
+    if (String(newFlight.originAirportId._id ?? newFlight.originAirportId) !== String(currentFlight.originAirportId._id ?? currentFlight.originAirportId)
+      || String(newFlight.destinationAirportId._id ?? newFlight.destinationAirportId) !== String(currentFlight.destinationAirportId._id ?? currentFlight.destinationAirportId)) {
+      throw new BadRequestException('Replacement flight must use the same route');
+    }
+    const cabin = (newFlight.cabins as Array<{ class: string; availableSeats: number; currency: string; price: number; maxWeightKgPerBag?: number }>).find((item) => item.class === oldLeg.cabinClass);
+    if (!cabin || cabin.availableSeats < oldLeg.seatCount || cabin.currency.toUpperCase() !== booking.currency.toUpperCase()) throw new ConflictException('Replacement flight has no seats in the booked cabin and currency');
+    const airline = newFlight.airlineId as unknown as { baggagePolicy?: { extraBagPrice?: number; maxExtraBagsPerPassenger?: number } };
+    const baggageFee = calculateExtraBaggageFee(booking.passengers,
+      airline.baggagePolicy?.maxExtraBagsPerPassenger ?? 0, cabin.maxWeightKgPerBag ?? 0,
+      airline.baggagePolicy?.extraBagPrice ?? 0);
+    const nextTotal = booking.totalPrice - calculatePassengerFare(oldLeg.unitPrice, booking.passengers.map((p) => p.passengerType ?? PassengerType.ADULT)) - oldLeg.baggageFee
+      + calculatePassengerFare(cabin.price, booking.passengers.map((p) => p.passengerType ?? PassengerType.ADULT)) + baggageFee;
+    return { bookingId, legIndex, flight: newFlight, cabin, baggageFee, currentFlight, oldLeg, oldTotal: booking.totalPrice, newTotal: Math.round(nextTotal * 100) / 100, difference: Math.round((nextTotal - booking.totalPrice) * 100) / 100, currency: booking.currency };
+  }
+
+  async prepareConfirmedFlightChange(bookingId: string, userId: string, legIndex: number, newFlightId: string, idempotencyKey: string) {
+    const existing = await this.flightChangeModel.findOne({ idempotencyKey }).exec();
+    if (existing) {
+      if ([FlightChangeStatus.APPLIED, FlightChangeStatus.AWAITING_PAYMENT, FlightChangeStatus.AWAITING_REFUND, FlightChangeStatus.PROCESSING].includes(existing.status)) return existing;
+      throw new ConflictException('This flight change request is no longer active. Start a new request.');
+    }
+    const quote = await this.quoteConfirmedFlightChange(bookingId, userId, legIndex, newFlightId);
+    const pending = await this.flightChangeModel.findOne({ bookingId: new Types.ObjectId(bookingId), status: { $in: [FlightChangeStatus.PROCESSING, FlightChangeStatus.AWAITING_PAYMENT, FlightChangeStatus.AWAITING_REFUND] } }).exec();
+    if (pending) throw new ConflictException('Another flight change is already in progress');
+    const { cabin, oldLeg, baggageFee, oldTotal, newTotal, difference, currency } = quote;
+    await this.flightsService.reserveSeats(newFlightId, oldLeg.cabinClass, oldLeg.seatCount);
+    let record: FlightChangeDocument;
+    try {
+      record = await this.flightChangeModel.create({
+        bookingId: new Types.ObjectId(bookingId), userId: new Types.ObjectId(userId), legIndex,
+        previousLeg: { flightId: oldLeg.flightId, cabinClass: oldLeg.cabinClass, seatCount: oldLeg.seatCount, unitPrice: oldLeg.unitPrice, baggageFee: oldLeg.baggageFee, currency: oldLeg.currency },
+        replacementLeg: { flightId: new Types.ObjectId(newFlightId), cabinClass: oldLeg.cabinClass, seatCount: oldLeg.seatCount, unitPrice: cabin.price, baggageFee, currency },
+        oldTotal, newTotal, difference, currency,
+        status: difference > 0 ? FlightChangeStatus.AWAITING_PAYMENT : difference < 0 ? FlightChangeStatus.AWAITING_REFUND : FlightChangeStatus.PROCESSING,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+        idempotencyKey,
+      });
+    } catch (error) {
+      await this.flightsService.releaseHeldSeats(newFlightId, oldLeg.cabinClass, oldLeg.seatCount);
+      throw error;
+    }
+    if (difference === 0) {
+      try {
+        await this.applyConfirmedFlightChange(String(record._id), null);
+        return (await this.flightChangeModel.findById(record._id).exec()) ?? record;
+      } catch (error) {
+        const current = await this.flightChangeModel.findById(record._id).exec();
+        if (current && current.status !== FlightChangeStatus.APPLIED) await this.failConfirmedFlightChange(String(record._id));
+        throw error;
+      }
+    }
+    return record;
+  }
+
+  async applyConfirmedFlightChange(changeId: string, paymentId: string | null) {
+    const change = await this.flightChangeModel.findById(changeId).exec();
+    if (!change) throw new NotFoundException('Flight change not found');
+    if (change.status === FlightChangeStatus.APPLIED) return change;
+    if (change.expiresAt <= new Date()) {
+      await this.failConfirmedFlightChange(changeId);
+      throw new ConflictException('Flight change request expired');
+    }
+    const booking = await this.flightBookingModel.findOne({ _id: change.bookingId, userId: change.userId, status: FlightBookingStatus.CONFIRMED }).exec();
+    const oldLeg = change.previousLeg as unknown as { flightId: Types.ObjectId; cabinClass: string; seatCount: number };
+    const replacement = change.replacementLeg as unknown as { flightId: Types.ObjectId; cabinClass: string; seatCount: number; unitPrice: number; baggageFee: number; currency: string };
+    if (booking && String(booking.legs[change.legIndex]?.flightId) === String(replacement.flightId)) {
+      await this.flightsService.releaseConfirmedSeats(String(oldLeg.flightId), oldLeg.cabinClass, oldLeg.seatCount);
+      await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: booking._id, flightId: oldLeg.flightId });
+      change.status = FlightChangeStatus.APPLIED;
+      change.paymentId = paymentId ? new Types.ObjectId(paymentId) : change.paymentId;
+      change.appliedAt = new Date();
+      await change.save();
+      return booking;
+    }
+    if (!booking || String(booking.legs[change.legIndex]?.flightId) !== String(oldLeg.flightId)) {
+      await this.flightsService.releaseHeldSeats(String(replacement.flightId), replacement.cabinClass, replacement.seatCount);
+      change.status = FlightChangeStatus.FAILED;
+      await change.save();
+      throw new ConflictException('Booking changed before the flight change could be applied');
+    }
+    const nextLeg = { ...replacement, flightId: replacement.flightId };
+    const legs = booking.legs.map((leg, index) => index === change.legIndex ? nextLeg : leg);
+    const snapshot = await this.buildPoliciesSnapshot(legs.map((leg) => ({ flightId: String(leg.flightId), cabinClass: leg.cabinClass as CreateFlightBookingDto['legs'][number]['cabinClass'], seatCount: leg.seatCount })));
+    await this.flightsService.confirmHeldSeats(String(replacement.flightId), replacement.cabinClass, replacement.seatCount);
+    const updated = await this.flightBookingModel.findOneAndUpdate(
+      { _id: booking._id, status: FlightBookingStatus.CONFIRMED, [`legs.${change.legIndex}.flightId`]: oldLeg.flightId },
+      { $set: { [`legs.${change.legIndex}`]: nextLeg, totalPrice: change.newTotal, selectedSeats: (booking.selectedSeats ?? []).filter((seat) => String(seat.flightId) !== String(oldLeg.flightId)), policiesSnapshot: snapshot } },
+      { returnDocument: 'after' },
+    ).exec();
+    if (!updated) {
+      await this.flightsService.releaseConfirmedSeats(String(replacement.flightId), replacement.cabinClass, replacement.seatCount);
+      throw new ConflictException('Booking changed before the flight change could be applied');
+    }
+    await this.flightsService.releaseConfirmedSeats(String(oldLeg.flightId), oldLeg.cabinClass, oldLeg.seatCount);
+    await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: booking._id, flightId: oldLeg.flightId });
+    change.status = FlightChangeStatus.APPLIED;
+    change.paymentId = paymentId ? new Types.ObjectId(paymentId) : change.paymentId;
+    change.appliedAt = new Date();
+    await change.save();
+    await this.auditLogsService.log({ actorId: String(change.userId), action: 'flight_booking_changed', targetType: 'flight_booking', targetId: String(booking._id), details: { changeId: String(change._id), oldFlightId: String(oldLeg.flightId), newFlightId: String(replacement.flightId), difference: change.difference } });
+    return updated;
+  }
+
+  async failConfirmedFlightChange(changeId: string) {
+    const change = await this.flightChangeModel.findById(changeId).exec();
+    if (!change || [FlightChangeStatus.APPLIED, FlightChangeStatus.FAILED, FlightChangeStatus.EXPIRED].includes(change.status)) return change;
+    const replacement = change.replacementLeg as unknown as { flightId: Types.ObjectId; cabinClass: string; seatCount: number };
+    await this.flightsService.releaseHeldSeats(String(replacement.flightId), replacement.cabinClass, replacement.seatCount);
+    change.status = change.expiresAt <= new Date() ? FlightChangeStatus.EXPIRED : FlightChangeStatus.FAILED;
+    await change.save();
+    return change;
   }
   async findByFlight(flightId: string, filters: { page?: number; limit?: number; status?: FlightBookingStatus } = {}) {
     if (!Types.ObjectId.isValid(flightId)) return { items: [], total: 0, page: 1, limit: 50, totalPages: 0 };

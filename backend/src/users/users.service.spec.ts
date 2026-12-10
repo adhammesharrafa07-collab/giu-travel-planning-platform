@@ -3,8 +3,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { UsersService } from './users.service.js';
-import { User } from './schemas/user.schema.js';
-import { ForbiddenException } from '@nestjs/common';
+import { User, UserStatus } from './schemas/user.schema.js';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 
 describe('UsersService', () => {
@@ -60,6 +60,56 @@ describe('UsersService', () => {
     expect(user.save).toHaveBeenCalledOnce();
   });
 
+  it('normalizes profile updates and never returns authentication secrets', async () => {
+    const id = '507f1f77bcf86cd799439011';
+    const user = {
+      name: 'Old Name', email: 'old@example.com', phone: null, preferredCurrency: 'USD',
+      password: 'hash', sessionId: 'session-secret', refreshTokenHash: 'refresh-secret',
+      failedLoginAttempts: 2, lockUntil: new Date(),
+      save: vi.fn().mockResolvedValue(undefined),
+      toObject: () => ({
+        name: user.name, email: user.email, phone: user.phone, preferredCurrency: user.preferredCurrency,
+        password: user.password, sessionId: user.sessionId, refreshTokenHash: user.refreshTokenHash,
+        failedLoginAttempts: user.failedLoginAttempts, lockUntil: user.lockUntil,
+      }),
+    };
+    userModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(user) });
+    userModel.findOne.mockReturnValue({ exec: vi.fn().mockResolvedValue(null) });
+
+    const result = await service.updateProfile(id, {
+      name: '  Salma Hassan  ', email: ' SALMA@EXAMPLE.COM ', phone: ' 01012345678 ', preferredCurrency: 'gbp',
+    });
+
+    expect(user.name).toBe('Salma Hassan');
+    expect(user.email).toBe('salma@example.com');
+    expect(user.phone).toBe('01012345678');
+    expect(user.preferredCurrency).toBe('GBP');
+    expect(result).toEqual({
+      name: 'Salma Hassan', email: 'salma@example.com', phone: '01012345678', preferredCurrency: 'GBP',
+    });
+    expect(user.save).toHaveBeenCalledOnce();
+  });
+
+  it('rejects duplicate profile email and leaves the original account unchanged', async () => {
+    const id = '507f1f77bcf86cd799439011';
+    const user = {
+      name: 'Traveler', email: 'old@example.com', save: vi.fn(),
+    };
+    userModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(user) });
+    userModel.findOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: 'another-user' }) });
+
+    await expect(service.updateProfile(id, { email: 'TAKEN@example.com' })).rejects.toBeInstanceOf(ConflictException);
+    expect(user.email).toBe('old@example.com');
+    expect(user.save).not.toHaveBeenCalled();
+  });
+
+  it('returns not found when updating a missing profile', async () => {
+    userModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(null) });
+
+    await expect(service.updateProfile('507f1f77bcf86cd799439011', { name: 'New name' }))
+      .rejects.toBeInstanceOf(NotFoundException);
+  });
+
   it('deactivates accounts only when there are no future confirmed bookings', async () => {
     const id = '507f1f77bcf86cd799439011';
     const user = { _id: new Types.ObjectId(id), status: 'deactivated' };
@@ -113,5 +163,41 @@ describe('UsersService', () => {
       { $ifNull: ['$failedLoginAttempts', 0] }, 1,
     ]);
     expect(options).toEqual({ returnDocument: 'after', updatePipeline: true });
+  });
+
+  it('revokes active sessions when an account is suspended', async () => {
+    const user = { _id: new Types.ObjectId('507f1f77bcf86cd799439011'), status: UserStatus.SUSPENDED };
+    const exec = vi.fn().mockResolvedValue(user);
+    userModel.findByIdAndUpdate.mockReturnValue({ select: vi.fn().mockReturnValue({ exec }) });
+
+    await expect(service.setStatus(String(user._id), UserStatus.SUSPENDED)).resolves.toBe(user);
+
+    expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+      user._id.toString(),
+      {
+        status: UserStatus.SUSPENDED,
+        sessionId: null,
+        refreshTokenHash: null,
+        lastActivityAt: null,
+      },
+      { returnDocument: 'after', runValidators: true },
+    );
+  });
+
+  it('creates an active auth session and clears prior login lock state', async () => {
+    userModel.updateOne.mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) });
+    const now = new Date('2026-12-10T10:00:00.000Z');
+
+    await expect(service.startAuthSession(
+      '507f1f77bcf86cd799439011', 'session-1', 'hashed-refresh-token', now,
+    )).resolves.toBe(true);
+
+    expect(userModel.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ status: UserStatus.ACTIVE }),
+      { $set: {
+        sessionId: 'session-1', refreshTokenHash: 'hashed-refresh-token', lastActivityAt: now,
+        failedLoginAttempts: 0, lockUntil: null,
+      } },
+    );
   });
 });

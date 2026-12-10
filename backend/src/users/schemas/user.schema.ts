@@ -96,6 +96,9 @@ export class User {
   @Prop({ type: [Types.ObjectId], ref: 'Hotel', default: [] })
   favoriteHotels: Types.ObjectId[];
 
+  @Prop({ type: [Types.ObjectId], ref: 'Itinerary', default: [] })
+  favoriteItineraries: Types.ObjectId[];
+
   @Prop({ type: Date, default: null })
   deactivatedAt: Date | null;
 

@@ -20,6 +20,7 @@ import {
   TransportCost,
   Visibility,
   BudgetCategory,
+  ItineraryBookingType,
 } from './schemas/itinerary.schema.js';
 import {
   CreateItineraryDto,
@@ -35,6 +36,7 @@ import {
   ItineraryListQueryDto,
   ItineraryHotelQueryDto,
   ItineraryFlightQueryDto,
+  AttachItineraryBookingDto,
 } from './dto/itinerary.dto.js';
 import { UsersService } from '../users/users.service.js';
 import { ItineraryReferenceService } from './itinerary-reference.service.js';
@@ -45,6 +47,8 @@ import { HotelsService } from '../hotels/hotels.service.js';
 import { FlightsService } from '../flights/flights.service.js';
 import { SearchHotelsDto } from '../hotels/dto/search-hotels.dto.js';
 import { SearchFlightsDto } from '../flights/dto/search-flights.dto.js';
+import { FlightBooking, FlightBookingStatus } from '../flight-bookings/schemas/flight-booking.schema.js';
+import { HotelBooking, HotelBookingStatus } from '../hotel-bookings/hotel-booking.schema.js';
 
 export function dateAt(startDate: string, offset: number): string {
   const date = new Date(`${startDate}T00:00:00.000Z`);
@@ -57,6 +61,8 @@ export class ItinerariesService {
   private readonly logger = new Logger(ItinerariesService.name);
   constructor(
     @InjectModel(Itinerary.name) private readonly model: Model<Itinerary>,
+    @InjectModel(FlightBooking.name) private readonly flightBookings: Model<FlightBooking>,
+    @InjectModel(HotelBooking.name) private readonly hotelBookings: Model<HotelBooking>,
     private readonly reference: ItineraryReferenceService,
     private readonly exchange: ExchangeRateService,
     private readonly uploads: UploadsService,
@@ -125,7 +131,7 @@ export class ItinerariesService {
         throw new BadRequestException(error.message);
       throw error;
     }
-    return this.view(doc);
+    return this.view(doc, true);
   }
   private groups(doc: ItineraryDocument) {
     const groups: {
@@ -149,7 +155,7 @@ export class ItinerariesService {
     }
     return groups;
   }
-  private view(doc: ItineraryDocument) {
+  private view(doc: ItineraryDocument, includeBookings = false) {
     // Normalize ObjectIds/Decimal128 and expose image URLs, never Cloudinary IDs.
     const data = JSON.parse(JSON.stringify(doc.toObject())) as Record<
       string,
@@ -183,6 +189,7 @@ export class ItinerariesService {
       })),
     }));
     delete data.__v;
+    delete data.bookings;
     return {
       ...data,
       _id: String(doc._id),
@@ -196,6 +203,11 @@ export class ItinerariesService {
         amount: cost.amount.toString(),
         currency: cost.currency,
       })),
+      ...(includeBookings ? { bookings: (doc.bookings ?? []).map((booking) => ({
+        bookingType: booking.bookingType,
+        bookingId: String(booking.bookingId),
+        dayIds: booking.dayIds.map(String),
+      })) } : {}),
       cityGroups: this.groups(doc),
     };
   }
@@ -250,7 +262,7 @@ export class ItinerariesService {
   }
   async get(id: string, ownerId: string) {
     const doc = await this.owned(id, ownerId);
-    return { ...this.view(doc), originalAuthorName: await this.authorName(doc.originalAuthorId) };
+    return { ...this.view(doc, true), originalAuthorName: await this.authorName(doc.originalAuthorId) };
   }
   async getPublic(id: string) {
     const doc = await this.model
@@ -278,6 +290,49 @@ export class ItinerariesService {
       dto.countryCode = countryCodes[0];
     }
     Object.assign(doc, dto);
+    return this.save(doc);
+  }
+  async attachBooking(id: string, ownerId: string, dto: AttachItineraryBookingDto) {
+    const doc = await this.owned(id, ownerId);
+    const bookingId = this.id(dto.bookingId);
+    let dayIds: Types.ObjectId[];
+    if (dto.bookingType === ItineraryBookingType.FLIGHT) {
+      const booking = await this.flightBookings.findOne({
+        _id: bookingId,
+        userId: this.id(ownerId),
+        status: { $in: [FlightBookingStatus.CONFIRMED, FlightBookingStatus.COMPLETED] },
+      }).populate('legs.flightId').exec();
+      if (!booking) throw new NotFoundException('Confirmed flight booking not found');
+      const dates = booking.legs.flatMap((leg) => {
+        const flight = leg.flightId as unknown as { departureLocalDate?: string; departureTime?: Date };
+        const date = flight.departureLocalDate ?? (flight.departureTime ? new Date(flight.departureTime).toISOString().slice(0, 10) : '');
+        return date ? [date] : [];
+      });
+      dayIds = doc.days.filter((day) => dates.includes(day.date)).map((day) => day._id);
+    } else {
+      const booking = await this.hotelBookings.findOne({
+        _id: bookingId,
+        ownerId: this.id(ownerId),
+        status: { $in: [HotelBookingStatus.CONFIRMED, HotelBookingStatus.COMPLETED] },
+      }).exec();
+      if (!booking) throw new NotFoundException('Confirmed hotel booking not found');
+      const checkIn = new Date(booking.checkIn).toISOString().slice(0, 10);
+      dayIds = doc.days.filter((day) => day.date === checkIn).map((day) => day._id);
+    }
+    if (!dayIds.length) throw new BadRequestException('Booking dates do not fall on any day in this itinerary');
+    doc.bookings ??= [];
+    const existing = doc.bookings.find((item) => item.bookingType === dto.bookingType && String(item.bookingId) === dto.bookingId);
+    if (existing) {
+      existing.dayIds = dayIds;
+    } else {
+      doc.bookings.push({ bookingType: dto.bookingType, bookingId, dayIds });
+    }
+    return this.save(doc);
+  }
+  async detachBooking(id: string, ownerId: string, bookingType: ItineraryBookingType, rawBookingId: string) {
+    const doc = await this.owned(id, ownerId);
+    const bookingId = this.id(rawBookingId);
+    doc.bookings = (doc.bookings ?? []).filter((item) => !(item.bookingType === bookingType && String(item.bookingId) === String(bookingId)));
     return this.save(doc);
   }
   private images(doc: ItineraryDocument) {
@@ -344,6 +399,10 @@ export class ItinerariesService {
       (activity) => activity.images,
     );
     doc.days = doc.days.filter((day) => String(day._id) !== dayId);
+    doc.bookings = (doc.bookings ?? []).flatMap((booking) => {
+      booking.dayIds = booking.dayIds.filter((linkedDayId) => String(linkedDayId) !== dayId);
+      return booking.dayIds.length ? [booking] : [];
+    });
     doc.transportCosts = doc.transportCosts.filter(
       (cost) =>
         String(cost.fromDayId) !== dayId && String(cost.toDayId) !== dayId,

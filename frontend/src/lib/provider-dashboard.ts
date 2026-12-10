@@ -98,6 +98,16 @@ export type CalendarSlot = {
   status: "available" | "booked" | "blocked" | "inactive";
   bookingReference?: string;
 };
+export type HotelReview = {
+  id?: string;
+  _id?: string;
+  authorName?: string;
+  author?: { name?: string };
+  rating: number;
+  comment: string;
+  createdAt: string;
+  moderatorReply?: { text: string; repliedAt?: string } | null;
+};
 
 const base = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001/api"
@@ -283,6 +293,14 @@ const demoReservations: HotelReservation[] = [
 ];
 
 export const providerDashboardApi = {
+  hotelReviews: async (hotelId: string, page = 1) =>
+    demoMode
+      ? { data: [] as HotelReview[], pagination: { page, limit: 10, total: 0, pages: 0 } }
+      : request<{ data: HotelReview[]; pagination: { page: number; pages: number } }>(`/hotels/${hotelId}/reviews?page=${page}&limit=10`),
+  replyToHotelReview: (reviewId: string, text: string) =>
+    demoMode
+      ? Promise.resolve({ moderatorReply: { text, repliedAt: new Date().toISOString() } })
+      : request<HotelReview>(`/reviews/${reviewId}/reply`, { method: "PATCH", body: JSON.stringify({ text }) }),
   airline: async (id: string) =>
     demoMode
       ? { ...demoAirline, id }

@@ -33,7 +33,7 @@ export type UserProfile = Pick<
   | "preferredCurrency"
   | "assignedAirline"
   | "assignedHotel"
-> & { createdAt?: string };
+> & { createdAt?: string; emailVerified?: boolean };
 export type Provider = {
   id?: string;
   _id?: string;
@@ -103,6 +103,15 @@ export type PageResult<T> = {
     totalPages: number;
   };
 };
+export type ProviderAnalyticsItem = {
+  providerId: string;
+  name: string;
+  type: 'airline' | 'hotel';
+  isActive: boolean;
+  bookingCount: number;
+  grossRevenueByCurrency: Record<string, number>;
+};
+export type ProviderAnalytics = { from: string | null; to: string | null; generatedAt: string; items: ProviderAnalyticsItem[] };
 type Snapshot = PageResult<Account> & {
   accounts: Account[];
   accountTotal: number;
@@ -260,6 +269,11 @@ const demoProviders: Provider[] = [
     moderatorCount: 1,
   },
 ];
+
+export function isDemoHotelProviderActive(name: string): boolean {
+  return demoProviders.find((provider) => provider.type === "hotel" && provider.name === name)?.isActive !== false;
+}
+
 const demoBookings: Booking[] = [
   {
     id: "bk-1028",
@@ -452,6 +466,20 @@ const demoAuthAccounts: DemoAuthAccount[] = [
   },
 ];
 let demoSessionId: string | null = null;
+const demoSessionKey = "giu:preview-session";
+function getDemoSessionId() {
+  if (typeof window === "undefined") return demoSessionId;
+  try { return window.sessionStorage.getItem(demoSessionKey) ?? demoSessionId; }
+  catch { return demoSessionId; }
+}
+function setDemoSessionId(id: string | null) {
+  demoSessionId = id;
+  if (typeof window === "undefined") return;
+  try {
+    if (id) window.sessionStorage.setItem(demoSessionKey, id);
+    else window.sessionStorage.removeItem(demoSessionKey);
+  } catch { /* In-memory preview sign-in still works if storage is unavailable. */ }
+}
 const demoDeactivatedIds = new Set<string>();
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -584,6 +612,33 @@ function normalizeNotice(notice: Notice & Record<string, unknown>): Notice {
 const delay = () => new Promise((resolve) => window.setTimeout(resolve, 140));
 
 export const api = {
+  async requestPasswordReset(email: string) {
+    if (demoMode) {
+      await delay();
+      return { message: "If the email is registered, password reset instructions have been sent." };
+    }
+    return request<{ message: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email: email.trim() }),
+    });
+  },
+  async completePasswordReset(token: string, newPassword: string) {
+    if (demoMode) {
+      await delay();
+      throw new Error("Password reset links are available when email delivery is configured.");
+    }
+    return request<{ message: string }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, newPassword }),
+    });
+  },
+  async verifyEmail(token: string) {
+    if (demoMode) {
+      await delay();
+      throw new Error("Email verification is available when email delivery is configured.");
+    }
+    return request<{ message: string }>(`/auth/verify-email?token=${encodeURIComponent(token)}`);
+  },
   async registerAccount(input: {
     name: string;
     email: string;
@@ -647,14 +702,14 @@ export const api = {
     }
     account.failedAttempts = 0;
     account.lockedUntil = undefined;
-    demoSessionId = account.user.id ?? null;
+    setDemoSessionId(account.user.id ?? null);
     return { user: { ...account.user } };
   },
   async logoutAccount() {
     if (!demoMode)
       return request<{ message: string }>("/auth/logout", { method: "POST" });
     await delay();
-    demoSessionId = null;
+    setDemoSessionId(null);
     return { message: "Logged out successfully." };
   },
   async currentUser(): Promise<CurrentUser> {
@@ -666,7 +721,7 @@ export const api = {
     }
     await delay();
     const account = demoAuthAccounts.find(
-      ({ user }) => user.id === demoSessionId,
+      ({ user }) => user.id === getDemoSessionId(),
     );
     if (!account || demoDeactivatedIds.has(account.user.id ?? ""))
       throw new Error(
@@ -691,7 +746,7 @@ export const api = {
       });
     await delay();
     const account = demoAuthAccounts.find(
-      ({ user }) => user.id === demoSessionId,
+      ({ user }) => user.id === getDemoSessionId(),
     );
     if (!account)
       throw new Error(
@@ -708,7 +763,7 @@ export const api = {
       });
     await delay();
     const account = demoAuthAccounts.find(
-      ({ user }) => user.id === demoSessionId,
+      ({ user }) => user.id === getDemoSessionId(),
     );
     if (!account)
       throw new Error(
@@ -717,7 +772,7 @@ export const api = {
     if (!currentPassword.trim())
       throw new Error("Current password is incorrect");
     account.user.mustChangePassword = false;
-    demoSessionId = null;
+    setDemoSessionId(null);
     return { message: "Password changed successfully. Please log in again." };
   },
   async deactivateMyAccount() {
@@ -728,7 +783,7 @@ export const api = {
       });
     await delay();
     const account = demoAuthAccounts.find(
-      ({ user }) => user.id === demoSessionId,
+      ({ user }) => user.id === getDemoSessionId(),
     );
     if (!account)
       throw new Error(
@@ -736,7 +791,7 @@ export const api = {
       );
     demoDeactivatedIds.add(account.user.id ?? "");
     account.user.status = "deactivated";
-    demoSessionId = null;
+    setDemoSessionId(null);
     return { message: "Account deactivated successfully." };
   },
   async adminSnapshot(): Promise<Snapshot> {
@@ -859,6 +914,15 @@ export const api = {
       unreadNotifications: paginationOf(unread).total,
       currentUser: me,
     };
+  },
+  async providerAnalytics(params: { from?: string; to?: string; type?: 'airline' | 'hotel' }): Promise<ProviderAnalytics> {
+    if (demoMode) {
+      await delay();
+      return { from: params.from ?? null, to: params.to ?? null, generatedAt: new Date().toISOString(),
+        items: demoProviders.filter(provider => !params.type || provider.type === params.type).map(provider => ({ providerId: provider.id ?? provider._id ?? '', name: provider.name, type: provider.type, isActive: provider.isActive !== false, bookingCount: 0, grossRevenueByCurrency: {} })) };
+    }
+    const qs = new URLSearchParams(Object.entries(params).filter(([, value]) => value).map(([key, value]) => [key, String(value)]));
+    return request<ProviderAnalytics>(`/admin/analytics/providers${qs.size ? `?${qs}` : ''}`);
   },
   async listAccounts(params: {
     page: number;

@@ -47,6 +47,29 @@ export class UsersController {
   removeFavoriteHotel(@CurrentUser() user: AuthenticatedUser, @Param('hotelId') hotelId: string) {
     return this.usersService.removeFavoriteHotel(user.sub, hotelId);
   }
+
+  @Get('me/favorites/itineraries')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'List my saved public itineraries' })
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  listFavoriteItineraries(@CurrentUser() user: AuthenticatedUser, @Query() pagination: PaginationDto) {
+    return this.usersService.listFavoriteItineraries(user.sub, pagination);
+  }
+
+  @Post('me/favorites/itineraries/:itineraryId')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Save a public itinerary' })
+  addFavoriteItinerary(@CurrentUser() user: AuthenticatedUser, @Param('itineraryId') itineraryId: string) {
+    return this.usersService.addFavoriteItinerary(user.sub, itineraryId);
+  }
+
+  @Delete('me/favorites/itineraries/:itineraryId')
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Remove a saved itinerary' })
+  removeFavoriteItinerary(@CurrentUser() user: AuthenticatedUser, @Param('itineraryId') itineraryId: string) {
+    return this.usersService.removeFavoriteItinerary(user.sub, itineraryId);
+  }
   @Get('me')
   async getMyProfile(@CurrentUser() user: AuthenticatedUser) {
     const profile = await this.usersService.findById(user.sub);

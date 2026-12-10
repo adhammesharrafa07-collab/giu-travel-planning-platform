@@ -54,6 +54,6 @@ export default function LoginPage() {
       <label className="account-field">Password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter your password" /></label>
       <button className="account-submit" type="submit" disabled={busy}>{busy ? <><i className="account-spinner"/>Signing in…</> : <>Sign in <span>↗</span></>}</button>
     </form>
-    <p className="account-form-note">Forgotten password? Contact an administrator for a temporary password reset.</p>
+    <p className="account-form-note"><Link href="/forgot-password">Forgotten your password?</Link></p>
   </AccountFrame>;
 }

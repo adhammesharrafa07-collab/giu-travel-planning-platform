@@ -12,6 +12,7 @@ import { FlightBookingsController } from './flight-bookings.controller.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { RefundsModule } from '../refunds/refunds.module.js';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
+import { FlightChange, FlightChangeSchema } from './schemas/flight-change.schema.js';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module.js';
         name: FlightBooking.name,
         schema: FlightBookingSchema,
       },
+      { name: FlightChange.name, schema: FlightChangeSchema },
     ]),
     forwardRef(() => FlightsModule),
     UsersModule,

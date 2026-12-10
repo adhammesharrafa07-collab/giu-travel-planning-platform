@@ -48,6 +48,12 @@ export class FlightBookingsController {
     return this.flightBookingsService.findAllByUser(user.sub, pagination);
   }
 
+  @Get('seats/:flightId')
+  @ApiOperation({ summary: 'List occupied seats for a flight before booking' })
+  getReservedSeats(@Param('flightId') flightId: string) {
+    return this.flightBookingsService.getReservedSeats(flightId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get a flight booking owned by the current user' })
   async findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {

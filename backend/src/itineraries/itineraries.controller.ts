@@ -62,7 +62,9 @@ import {
   UpdateDayDto,
   UpdateItineraryDto,
   UpdateTransportDto,
+  AttachItineraryBookingDto,
 } from './dto/itinerary.dto.js';
+import { ItineraryBookingType } from './schemas/itinerary.schema.js';
 
 @Injectable()
 export class RejectNullFieldsPipe implements PipeTransform {
@@ -188,6 +190,19 @@ export class ItinerariesController {
   @OwnerOperation('ITN-03: Read my itinerary')
   detail(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.get(id, user.sub);
+  }
+
+  @Post(':id/bookings')
+  @OwnerOperation('ITN-27 (Optional): Attach a confirmed flight or hotel booking', true)
+  attachBooking(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Body() dto: AttachItineraryBookingDto) {
+    return this.service.attachBooking(id, user.sub, dto);
+  }
+
+  @Delete(':id/bookings/:bookingType/:bookingId')
+  @OwnerOperation('ITN-27 (Optional): Remove an attached booking')
+  detachBooking(@Param('id') id: string, @Param('bookingType') bookingType: string, @Param('bookingId') bookingId: string, @CurrentUser() user: AuthenticatedUser) {
+    if (!Object.values(ItineraryBookingType).includes(bookingType as ItineraryBookingType)) throw new BadRequestException('Invalid booking type');
+    return this.service.detachBooking(id, user.sub, bookingType as ItineraryBookingType, bookingId);
   }
 
   @Patch(':id')

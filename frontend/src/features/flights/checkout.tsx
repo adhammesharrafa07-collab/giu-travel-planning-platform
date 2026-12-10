@@ -12,6 +12,14 @@ import { CabinDetails, ErrorText, FlightRoute } from './ui';
 type Leg = { flight: Flight; cabin: Cabin };
 type Draft = Omit<Passenger, 'extraBagWeightsKg'> & { bags: string[] };
 const passengerFields = [['firstName', 'First name'], ['lastName', 'Last name'], ['passportNumber', 'Passport or ID number'], ['nationality', 'Nationality'], ['dateOfBirth', 'Date of birth']] as const;
+function seatEligibleLabels(passengers: Draft[]) {
+  const counts: Record<string, number> = {};
+  return passengers.flatMap((passenger, index) => {
+    if (passenger.passengerType === 'infant') return [];
+    counts[passenger.passengerType] = (counts[passenger.passengerType] ?? 0) + 1;
+    return [{ passenger, index, label: `${label(passenger.passengerType)} ${counts[passenger.passengerType]}` }];
+  });
+}
 
 export function CheckoutScreen({ party, selections, back }: { party: Party; selections: Selection[]; back: string }) {
   const router = useRouter();
@@ -20,11 +28,15 @@ export function CheckoutScreen({ party, selections, back }: { party: Party; sele
   const [passengers, setPassengers] = useState<Draft[]>([]);
   const [error, setError] = useState<unknown>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [reservedSeats, setReservedSeats] = useState<Record<string, string[]>>({});
+  const [seatSelections, setSeatSelections] = useState<Record<string, string>>({});
+  const [seatError, setSeatError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let ignore = false;
+    setSeatSelections({}); setReservedSeats({}); setSeatError('');
     Promise.all(selections.map(async (selection) => {
       const flight = await flightsApi.flight(selection.flightId);
       const cabin = flight.cabins.find((item) => item.class === selection.cabinClass);
@@ -40,6 +52,11 @@ export function CheckoutScreen({ party, selections, back }: { party: Party; sele
         return;
       }
       setLegs(legs);
+      void Promise.all(legs.map(({ flight }) => flightsApi.reservedSeats(flight._id))).then((seatLists) => {
+        if (ignore) return;
+        setReservedSeats(Object.fromEntries(legs.map(({ flight }, index) => [flight._id, seatLists[index] ?? []])));
+        setSeatError('');
+      }).catch(() => { if (!ignore) setSeatError('Seat availability could not be loaded. You can still continue without choosing seats.'); });
       const counts: [PassengerType, number][] = [['adult', party.adults], ['child', party.children], ['infant', party.infants]];
       setPassengers(counts.flatMap(([passengerType, count]) => Array.from({ length: count }, () => ({
         passengerType, firstName: '', lastName: '', passportNumber: '', nationality: '', dateOfBirth: '', bags: [],
@@ -50,6 +67,7 @@ export function CheckoutScreen({ party, selections, back }: { party: Party; sele
 
   const maxBags = legs ? Math.min(...legs.map(({ flight, cabin }) => cabin.maxWeightKgPerBag > 0 ? flight.airlineId.baggagePolicy?.maxExtraBagsPerPassenger ?? 0 : 0)) : 0;
   const maxWeight = legs ? Math.min(...legs.map(({ cabin }) => cabin.maxWeightKgPerBag)) : 0;
+  const seatEligiblePassengers = seatEligibleLabels(passengers);
 
   function update(index: number, patch: Partial<Draft>) {
     setPassengers((all) => all.map((passenger, current) => current === index ? { ...passenger, ...patch } : passenger));
@@ -78,13 +96,21 @@ export function CheckoutScreen({ party, selections, back }: { party: Party; sele
       });
       return { ...passenger, extraBagWeightsKg };
     });
+    const selectedSeatCount = legs.reduce((count, { flight }) => count + seatEligiblePassengers.filter(({ index }) => Boolean(seatSelections[`${flight._id}:${index}`])).length, 0);
+    if (selectedSeatCount > 0 && selectedSeatCount !== seatEligiblePassengers.length * legs.length) {
+      setError(new Error('Choose one seat for every adult and child on every flight, or clear all seat selections.'));
+      return;
+    }
     setFieldErrors(errors);
     if (Object.keys(errors).length) return;
     bookingInProgress.current = true;
     setBusy(true);
     setError(undefined);
     try {
-      const booking = await flightsApi.hold({ legs: selections.map((selection) => ({ ...selection, seatCount: party.adults + party.children })), passengers: payload });
+      const selectedSeats = selectedSeatCount ? legs.flatMap(({ flight }) => seatEligiblePassengers.map(({ index }) => ({
+        flightId: flight._id, passengerIndex: index, seatNumber: seatSelections[`${flight._id}:${index}`],
+      }))) : undefined;
+      const booking = await flightsApi.hold({ legs: selections.map((selection) => ({ ...selection, seatCount: party.adults + party.children })), passengers: payload, selectedSeats });
       router.push(`/flights/bookings/${booking._id}`);
     } catch (error) {
       setError(error);
@@ -104,6 +130,22 @@ export function CheckoutScreen({ party, selections, back }: { party: Party; sele
       {legs.map(({ flight, cabin }) => <article key={flight._id} className="flight-card flight-stack"><FlightRoute flight={flight} /><div className="flight-stack"><CabinDetails cabin={cabin} />
         {flight.airlineId.baggagePolicy && <span>Extra bags on this leg cost {money(flight.airlineId.baggagePolicy.extraBagPrice, flight.airlineId.baggagePolicy.currency)} each.</span>}</div></article>)}
       <p>Age is measured at outbound departure. Adults are 12 and over, and children are 2–11. Infants under 2 travel without a seat, one per adult.</p>
+      <section className="flight-card flight-stack"><div><h2>Choose seats (optional)</h2><p>Select a seat for every adult and child on each flight. Seats are reserved when you hold the booking.</p></div>{seatError && <p className="flight-error" role="status">{seatError}</p>}
+        {legs.map(({ flight, cabin }) => {
+          const columns = ['A', 'B', 'C', 'D', 'E', 'F'];
+          const seatNumbers = Array.from({ length: Math.ceil(cabin.capacity / columns.length) }, (_, row) => columns.map(column => `${row + 1}${column}`)).flat().slice(0, cabin.capacity);
+          return <fieldset className="flight-seat-leg flight-stack" key={flight._id} disabled={busy}>
+            <legend>{flight.flightNumber} · {flight.originAirportId.code} to {flight.destinationAirportId.code}</legend>
+            {seatEligiblePassengers.map(({ index, label: passengerLabel }) => {
+              const key = `${flight._id}:${index}`;
+              const alreadyChosen = new Set(Object.entries(seatSelections).filter(([otherKey]) => otherKey !== key && otherKey.startsWith(`${flight._id}:`)).map(([, seat]) => seat));
+              return <label key={key}>Seat for {passengerLabel}<select value={seatSelections[key] ?? ''} onChange={event => setSeatSelections(current => ({ ...current, [key]: event.target.value }))}>
+                <option value="">No seat selected</option>{seatNumbers.map(seat => <option key={seat} value={seat} disabled={(reservedSeats[flight._id] ?? []).includes(seat) || alreadyChosen.has(seat)}>{seat}{(reservedSeats[flight._id] ?? []).includes(seat) ? ' · occupied' : alreadyChosen.has(seat) ? ' · selected' : ''}</option>)}
+              </select></label>;
+            })}
+          </fieldset>;
+        })}
+      </section>
       {passengers.map((passenger, index) => <fieldset className="flight-card flight-stack" key={index} disabled={busy}>
         <legend>Passenger {index + 1} · {label(passenger.passengerType)}</legend>
         <div className="flight-grid">

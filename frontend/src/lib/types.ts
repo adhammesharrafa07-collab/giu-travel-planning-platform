@@ -22,6 +22,7 @@ export type Post = {
   likeCount?: number;
   commentCount?: number;
   authorId: string | User;
+  itineraryId?: string | { _id?: string; title?: string; visibility?: string } | null;
 };
 
 export type Comment = {

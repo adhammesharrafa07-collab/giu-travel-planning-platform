@@ -23,6 +23,7 @@ import { AdminAccountsQueryDto } from './dto/admin-accounts-query.dto.js';
 import { AdminProvidersQueryDto } from './dto/admin-providers-query.dto.js';
 import { AdminAuditQueryDto } from './dto/admin-audit-query.dto.js';
 import { AdminReferenceQueryDto } from './dto/admin-reference-query.dto.js';
+import { AdminProviderAnalyticsQueryDto } from './dto/admin-provider-analytics-query.dto.js';
 import { CreateHotelDto } from '../hotels/dto/create-hotel.dto.js';
 import { PostsService } from '../posts/posts.service.js';
 import { Airline } from '../airlines/schemas/airline.schema.js';
@@ -98,7 +99,11 @@ export class AdminService {
     }));
     const total = results.reduce((sum, value) => sum + value.total, 0);
     const items = results.flatMap(({ type, items }) => items.map((item) => ({ ...item, type }) as Record<string, unknown> & { type: 'airline' | 'hotel'; _id: Types.ObjectId }))
-      .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')))
+      .sort((a, b) => {
+        const leftName = typeof a.name === 'string' ? a.name : '';
+        const rightName = typeof b.name === 'string' ? b.name : '';
+        return leftName.localeCompare(rightName);
+      })
       .slice((page - 1) * limit, page * limit);
     const ids = items.map((item) => item._id).filter((id) => id instanceof Types.ObjectId);
     const assignments = ids.length
@@ -411,6 +416,59 @@ export class AdminService {
       generatedAt: new Date().toISOString(),
     };
   }
+  async getProviderAnalytics(query: AdminProviderAnalyticsQueryDto) {
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('The from date must be before or equal to the to date');
+    }
+    const createdAt: Record<string, Date> = {};
+    if (query.from) createdAt.$gte = new Date(`${query.from}T00:00:00.000Z`);
+    if (query.to) createdAt.$lte = new Date(`${query.to}T23:59:59.999Z`);
+    const dateFilter = Object.keys(createdAt).length ? { createdAt } : {};
+    const selected = query.type ? [query.type] : ['airline', 'hotel'] as const;
+    const providers = await Promise.all(selected.map(async (type) => {
+      const rows = type === 'hotel'
+        ? await this.connection.collection('hotelbookings').aggregate([
+          { $match: { ...dateFilter, status: { $in: ['confirmed', 'completed'] } } },
+          { $group: { _id: { providerId: '$hotelId', currency: { $ifNull: ['$currency', 'USD'] } }, bookingCount: { $sum: 1 }, grossRevenue: { $sum: '$quotedTotal' } } },
+        ]).toArray()
+        : await this.connection.collection('flightbookings').aggregate([
+          { $match: { ...dateFilter, status: { $in: ['confirmed', 'completed'] } } },
+          { $unwind: '$legs' },
+          { $addFields: {
+            legGross: { $add: [
+              { $multiply: ['$legs.unitPrice', { $add: [
+                { $size: { $filter: { input: '$passengers', as: 'passenger', cond: { $ne: [{ $ifNull: ['$$passenger.passengerType', 'adult'] }, 'infant'] } } } },
+                { $multiply: [0.1, { $size: { $filter: { input: '$passengers', as: 'passenger', cond: { $eq: ['$$passenger.passengerType', 'infant'] } } } }] },
+              ] }] },
+              { $ifNull: ['$legs.baggageFee', 0] },
+            ] },
+          } },
+          { $lookup: { from: 'flights', localField: 'legs.flightId', foreignField: '_id', as: 'flight' } },
+          { $unwind: '$flight' },
+          { $group: { _id: { providerId: '$flight.airlineId', currency: { $ifNull: ['$currency', 'USD'] } }, bookingIds: { $addToSet: '$_id' }, grossRevenue: { $sum: '$legGross' } } },
+          { $project: { _id: 1, bookingCount: { $size: '$bookingIds' }, grossRevenue: 1 } },
+        ]).toArray();
+      const metricMap = new Map<string, { bookingCount: number; grossRevenueByCurrency: Record<string, number> }>();
+      for (const row of rows) {
+        const providerId = String(row._id?.providerId ?? '');
+        if (!providerId) continue;
+        const metric = metricMap.get(providerId) ?? { bookingCount: 0, grossRevenueByCurrency: {} };
+        metric.bookingCount += Number(row.bookingCount ?? 0);
+        const currency = String(row._id?.currency ?? 'USD').toUpperCase();
+        metric.grossRevenueByCurrency[currency] = (metric.grossRevenueByCurrency[currency] ?? 0) + Number(row.grossRevenue ?? 0);
+        metricMap.set(providerId, metric);
+      }
+      const documents = await this.connection.collection(type === 'airline' ? 'airlines' : 'hotels')
+        .find({}, { projection: { name: 1, code: 1, isActive: 1 } }).sort({ name: 1 }).toArray() as Array<Record<string, unknown> & { _id: Types.ObjectId }>;
+      return documents.map((provider) => {
+        const id = String(provider._id);
+        return { providerId: id, name: typeof provider.name === 'string' ? provider.name : '', type, isActive: provider.isActive !== false,
+          bookingCount: metricMap.get(id)?.bookingCount ?? 0,
+          grossRevenueByCurrency: metricMap.get(id)?.grossRevenueByCurrency ?? {} };
+      });
+    }));
+    return { from: query.from ?? null, to: query.to ?? null, generatedAt: new Date().toISOString(), items: providers.flat() };
+  }
   async getBookings(query: AdminBookingsQueryDto) {
     if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
       throw new BadRequestException('The from date must be before the to date');
@@ -466,7 +524,10 @@ export class AdminService {
         );
         return rightDate - leftDate;
       }).slice(skip, skip + limit);
-    const userIds = [...new Set(items.map((item) => String(item.userId ?? '')).filter(Types.ObjectId.isValid))]
+    const userIds = [...new Set(items.map((item) => {
+      if (item.userId instanceof Types.ObjectId) return item.userId.toHexString();
+      return typeof item.userId === 'string' ? item.userId : '';
+    }).filter((id) => Types.ObjectId.isValid(id)))]
       .map((id) => new Types.ObjectId(id));
     const users = userIds.length
       ? await this.connection.collection('users').find({ _id: { $in: userIds } }).project({ name: 1, email: 1 }).toArray()

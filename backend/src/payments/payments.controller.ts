@@ -6,6 +6,8 @@ import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { CreatePaymentDto, CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js';
 import { PaymentsService } from './payments.service.js';
 import { PaymentBookingType } from './schemas/payment.schema.js';
+import { ChangeFlightDto } from '../flight-bookings/dto/change-flight.dto.js';
+import { ChangeConfirmedFlightDto } from '../flight-bookings/dto/change-confirmed-flight.dto.js';
 
 @ApiTags('Payments')
 @Controller()
@@ -28,6 +30,18 @@ export class PaymentsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.paymentsService.createIntent(bookingId, user.sub, dto);
+  }
+
+  @Post('flight-bookings/:bookingId/confirmed-changes/quote')
+  @ApiOperation({ summary: 'Quote a confirmed flight change on the same route and cabin' })
+  quoteConfirmedFlightChange(@Param('bookingId') bookingId: string, @Body() dto: ChangeFlightDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.paymentsService.quoteConfirmedFlightChange(bookingId, user.sub, dto.legIndex, dto.flightId);
+  }
+
+  @Post('flight-bookings/:bookingId/confirmed-changes')
+  @ApiOperation({ summary: 'Create a Stripe fare-difference payment or process a fare-difference refund for a confirmed flight change' })
+  createConfirmedFlightChange(@Param('bookingId') bookingId: string, @Body() dto: ChangeConfirmedFlightDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.paymentsService.createConfirmedFlightChangeIntent(bookingId, user.sub, dto.legIndex, dto.flightId, dto);
   }
 
   @Post('hotel-bookings/:bookingId/payments/intent')

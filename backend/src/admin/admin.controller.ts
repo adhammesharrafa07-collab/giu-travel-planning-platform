@@ -29,6 +29,7 @@ import { AdminProvidersQueryDto } from './dto/admin-providers-query.dto.js';
 import { AdminAuditQueryDto } from './dto/admin-audit-query.dto.js';
 import { AdminReferenceQueryDto } from './dto/admin-reference-query.dto.js';
 import { CreateHotelDto } from '../hotels/dto/create-hotel.dto.js';
+import { AdminProviderAnalyticsQueryDto } from './dto/admin-provider-analytics-query.dto.js';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -49,6 +50,12 @@ export class AdminController {
   @ApiOperation({ summary: 'Get backend platform analytics (admin only)' })
   getAnalytics() {
     return this.adminService.getAnalytics();
+  }
+
+  @Get('analytics/providers')
+  @ApiOperation({ summary: 'Get airline and hotel booking analytics for an optional date range (admin only)' })
+  getProviderAnalytics(@Query() query: AdminProviderAnalyticsQueryDto) {
+    return this.adminService.getProviderAnalytics(query);
   }
   @Get('accounts')
   @ApiOperation({ summary: 'Search and filter paginated user accounts (admin only)' })

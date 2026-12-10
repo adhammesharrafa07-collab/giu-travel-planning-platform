@@ -146,14 +146,16 @@ after(async () => {
   if (fixture) await fixture.close();
 });
 
-test('Swagger contains all 27 mandatory operations, validated DTOs and multipart upload', async () => {
+test('Swagger contains mandatory and optional operations, validated DTOs and multipart upload', async () => {
   const spec = (await api.get('/api/docs-json').expect(200)).body;
   const operations = Object.values(spec.paths)
     .flatMap((path) => Object.values(path))
     .filter((operation) =>
       operation.tags?.some((tag) => tag.includes('Member 8')),
     );
-  assert.equal(operations.length, 27);
+  assert.ok(operations.length >= 27);
+  assert.ok(spec.paths['/api/itineraries/{id}/bookings']?.post);
+  assert.ok(spec.paths['/api/itineraries/{id}/bookings/{bookingType}/{bookingId}']?.delete);
   assert.ok(
     spec.paths['/api/itineraries/{id}/hotels'].get.summary.includes('ITN-25'),
   );
@@ -165,6 +167,8 @@ test('Swagger contains all 27 mandatory operations, validated DTOs and multipart
   assert.ok(spec.paths['/api/hotel-bookings/{bookingId}/payments/intent']?.post);
   assert.ok(spec.paths['/api/bookings/{type}/{id}/policies']?.get);
   assert.ok(spec.paths['/api/hotel-bookings/{id}/cancel']?.post);
+  assert.ok(spec.paths['/api/flight-bookings/{bookingId}/confirmed-changes/quote']?.post);
+  assert.ok(spec.paths['/api/flight-bookings/{bookingId}/confirmed-changes']?.post);
   assert.ok(spec.paths['/api/hotels/{id}/rooms/{roomId}']?.delete);
   for (const path of ['/api/itineraries', '/api/itineraries/public/search']) {
     const parameters = spec.paths[path].get.parameters;
@@ -201,7 +205,10 @@ test('account verification, recovery, refresh, profile and administrator account
     else process.env.EMAIL_VERIFICATION_ENABLED = previous;
   }
   const verification = mailbox.get(email);
-  await api.get(verification.pathname + verification.search).expect(200);
+  assert.equal(verification.pathname, '/verify-email');
+  const verificationToken = verification.searchParams.get('token');
+  assert.ok(verificationToken);
+  await api.get('/api/auth/verify-email').query({ token: verificationToken }).expect(200);
   await api.post('/api/auth/forgot-password').send({ email }).expect(200);
   const newPassword = randomUUID() + 'B2';
   await api.post('/api/auth/reset-password').send({ token: mailbox.get(email).searchParams.get('token'), newPassword }).expect(200);
@@ -218,6 +225,14 @@ test('account verification, recovery, refresh, profile and administrator account
   await asAdmin('get', 'analytics').expect(200);
   await asAdmin('get', 'accounts').expect(200);
   await asAdmin('get', 'bookings').expect(200);
+  const adminHotel = (await asAdmin('post', 'hotels', {
+    name: `Admin API fixture ${randomUUID()}`, description: 'Disposable admin route coverage', cityId: 'cairo',
+    address: 'Fixture address', starRating: 3, checkInTime: '14:00', checkOutTime: '11:00',
+  }).expect(201)).body;
+  const providers = (await asAdmin('get', 'providers?type=hotel').expect(200)).body;
+  assert.ok(providers.items.some(item => item._id === adminHotel._id));
+  assert.ok((await asAdmin('get', 'reference/cities?search=Cairo').expect(200)).body.length > 0);
+  assert.ok((await asAdmin('get', 'reference/countries?search=Egypt').expect(200)).body.length > 0);
   const id = account.body.user.id;
   await asAdmin('patch', 'accounts/' + id + '/suspend').expect(200);
   await asAdmin('patch', 'accounts/' + id + '/reactivate').expect(200);
@@ -225,6 +240,46 @@ test('account verification, recovery, refresh, profile and administrator account
   const temporary = randomUUID() + 'C3';
   await asAdmin('post', 'users/' + id + '/reset-password', { newPassword: temporary }).expect(200);
   await api.post('/api/auth/login').send({ email, password: temporary }).expect(200);
+});
+
+test('BON-01 reports provider booking counts and gross value within the requested date range', async () => {
+  const airlineId = new Types.ObjectId();
+  const hotelId = new Types.ObjectId();
+  const flightId = new Types.ObjectId();
+  const airlineName = 'BON-01 Isolated Airline';
+  const hotelName = 'BON-01 Isolated Hotel';
+  const flightBookingId = new Types.ObjectId();
+  const hotelBookingId = new Types.ObjectId();
+  await fixture.connection.collection('airlines').insertOne({ _id: airlineId, name: airlineName, code: 'B01', isActive: true });
+  await fixture.connection.collection('hotels').insertOne({ _id: hotelId, name: hotelName, cityId: 'cairo', isActive: true });
+  await fixture.connection.collection('flights').insertOne({ _id: flightId, airlineId, status: 'scheduled', departureTime: new Date('2026-06-02T08:00:00Z'), arrivalTime: new Date('2026-06-02T10:00:00Z') });
+  await fixture.connection.collection('flightbookings').insertOne({
+    _id: flightBookingId, userId: new Types.ObjectId(ownerId), status: 'confirmed', createdAt: new Date('2026-06-01T10:00:00Z'), currency: 'USD',
+    passengers: [{ passengerType: 'adult' }], legs: [{ flightId, unitPrice: 200, baggageFee: 25 }],
+  });
+  await fixture.connection.collection('hotelbookings').insertOne({
+    _id: hotelBookingId, ownerId: new Types.ObjectId(ownerId), hotelId, status: 'completed', createdAt: new Date('2026-06-15T10:00:00Z'),
+    quotedTotal: 500, currency: 'EGP',
+  });
+  const result = (await send('get', '/api/admin/analytics/providers?from=2026-06-01&to=2026-06-30', undefined, admin).expect(200)).body;
+  const airline = result.items.find((item) => item.providerId === String(airlineId));
+  const hotel = result.items.find((item) => item.providerId === String(hotelId));
+  assert.equal(airline.bookingCount, 1);
+  assert.equal(airline.grossRevenueByCurrency.USD, 225);
+  assert.equal(hotel.bookingCount, 1);
+  assert.equal(hotel.grossRevenueByCurrency.EGP, 500);
+  assert.equal(result.items.some((item) => item.name === airlineName && item.type === 'hotel'), false);
+  await api.get('/api/admin/analytics/providers').expect(401);
+  await send('get', '/api/admin/analytics/providers?from=2026-07-01&to=2026-06-30', undefined, admin).expect(400);
+  const filtered = (await send('get', '/api/admin/analytics/providers?from=2026-06-01&to=2026-06-30&type=hotel', undefined, admin).expect(200)).body;
+  assert.ok(filtered.items.every((item) => item.type === 'hotel'));
+  await Promise.all([
+    fixture.connection.collection('flightbookings').deleteOne({ _id: flightBookingId }),
+    fixture.connection.collection('hotelbookings').deleteOne({ _id: hotelBookingId }),
+    fixture.connection.collection('flights').deleteOne({ _id: flightId }),
+    fixture.connection.collection('airlines').deleteOne({ _id: airlineId }),
+    fixture.connection.collection('hotels').deleteOne({ _id: hotelId }),
+  ]);
 });
 
 test('reports can be filtered, reviewed and resolved and notify the reporter', async () => {
@@ -287,6 +342,7 @@ test('public post search matches title, tags and authors, ranked by interactions
   await send('post', `/api/posts/${high._id}/comments`, { content: 'Useful post' }, other).expect(201);
   await send('post', `/api/posts/${high._id}/like`).expect(201);
   await send('post', `/api/posts/${high._id}/like`, undefined, other).expect(201);
+  assert.equal((await send('get', `/api/posts/${high._id}/like`, undefined, other).expect(200)).body.liked, true);
 
   const titleSearch = await api.get(`/api/posts?q=${keyword}`).expect(200);
   assert.deepEqual(titleSearch.body.items.map((post) => post._id), [high._id, tiedSecond._id, tiedFirst._id, low._id]);
@@ -338,6 +394,32 @@ test('authentication, field validation and official reference validation', async
     (await send('get', '/api/itineraries').expect(200)).body.pagination.total,
     1,
   );
+});
+
+test('ITN-27 attaches only the owner’s confirmed hotel booking to matching itinerary days', async () => {
+  const ownedTrip = (await send('post', '/api/itineraries', {
+    title: 'Booking link test', countryCodes: ['EG'], startDate: '2027-03-04',
+  }).expect(201)).body;
+  const day = (await send('post', `/api/itineraries/${ownedTrip._id}/days`, { cityId: 'cairo' }).expect(201)).body.days[0];
+  const bookingId = new Types.ObjectId();
+  await fixture.connection.collection('hotelbookings').insertOne({
+    _id: bookingId, ownerId: new Types.ObjectId(ownerId), hotelId: new Types.ObjectId(), rooms: [],
+    checkIn: new Date('2027-03-04T00:00:00Z'), checkOut: new Date('2027-03-05T00:00:00Z'),
+    guests: 1, quotedTotal: 275.5, currency: 'USD', policyAccepted: true,
+    policyAcceptedAt: new Date(), holdExpiresAt: new Date('2027-03-04T00:00:00Z'), status: 'confirmed',
+  });
+  const attached = (await send('post', `/api/itineraries/${ownedTrip._id}/bookings`, {
+    bookingType: 'hotel', bookingId: String(bookingId),
+  }).expect(201)).body;
+  assert.deepEqual(attached.bookings, [{ bookingType: 'hotel', bookingId: String(bookingId), dayIds: [day._id] }]);
+  const foreignTrip = (await send('post', '/api/itineraries', {
+    title: 'Foreign booking test', countryCodes: ['EG'], startDate: '2027-03-04',
+  }, other).expect(201)).body;
+  await send('post', `/api/itineraries/${foreignTrip._id}/bookings`, {
+    bookingType: 'hotel', bookingId: String(bookingId),
+  }, other).expect(404);
+  const detached = (await send('delete', `/api/itineraries/${ownedTrip._id}/bookings/hotel/${bookingId}`).expect(200)).body;
+  assert.deepEqual(detached.bookings, []);
 });
 
 test('days append, edit, reorder and start-date changes produce consistent calendar dates and city groups', async () => {
@@ -562,6 +644,11 @@ test('public visibility, filtered pagination and independent private cloning wit
   ).body;
   assert.equal(list.pagination.total, 1);
   assert.equal(list.results.length, 1);
+  await api.get('/api/users/me/favorites/itineraries').expect(401);
+  await send('post', `/api/users/me/favorites/itineraries/${trip._id}`, {}, other).expect(201);
+  const savedTrips = (await send('get', '/api/users/me/favorites/itineraries', undefined, other).expect(200)).body;
+  assert.equal(savedTrips.items.length, 1);
+  assert.equal(String(savedTrips.items[0]._id), trip._id);
   assert.equal(
     (await api.get('/api/itineraries/public/search?q=.*').expect(200)).body
       .results.length,
@@ -574,6 +661,7 @@ test('public visibility, filtered pagination and independent private cloning wit
     )
   ).body;
   assert.equal(clone.visibility, 'private');
+  await send('post', `/api/users/me/favorites/itineraries/${clone._id}`, {}, other).expect(404);
   assert.equal(clone.clonedFrom, trip._id);
   assert.equal(clone.originalAuthorId, ownerId);
   assert.notEqual(clone.days[0]._id, trip.days[0]._id);
@@ -595,6 +683,13 @@ test('public visibility, filtered pagination and independent private cloning wit
     ).body.total,
     '41.00',
   );
+  await send(
+    'delete',
+    `/api/users/me/favorites/itineraries/${trip._id}`,
+    undefined,
+    other,
+  ).expect(200);
+  assert.equal((await send('get', '/api/users/me/favorites/itineraries', undefined, other).expect(200)).body.items.length, 0);
   await send(
     'delete',
     `/api/itineraries/${clone._id}`,
@@ -677,6 +772,11 @@ test('blog drafts, ownership, tags, comments, likes, images and author page meet
     status: 'published',
   }).expect(201)).body;
   assert.equal(post.status, 'published');
+  assert.equal(String(post.itineraryId), String(trip._id));
+  const detachedPost = (await send('patch', `/api/posts/${post._id}`, { itineraryId: null }).expect(200)).body;
+  assert.equal(detachedPost.itineraryId, null);
+  const linkedPost = (await send('patch', `/api/posts/${post._id}`, { itineraryId: trip._id }).expect(200)).body;
+  assert.equal(String(linkedPost.itineraryId), String(trip._id));
   const publicList = (await api.get('/api/posts?page=1&limit=10').expect(200)).body;
   const listedPost = publicList.items.find((item) => item._id === post._id);
   assert.ok(listedPost);
@@ -926,6 +1026,9 @@ test('hotel availability and moderator reservations paginate with a consistent e
   ).expect(200);
   assert.equal(reservations.body.items.length, 4);
   assert.deepEqual(reservations.body.pagination, { page: 2, limit: 4, total: 11, totalPages: 3 });
+  const moderatorRooms = await send('get', `/api/hotels/${hotelId}/rooms?page=2&limit=4`, undefined, moderator).expect(200);
+  assert.equal(moderatorRooms.body.items.length, 4);
+  assert.ok((await send('get', `/api/hotels/${hotelId}/reference/cities`, undefined, moderator).expect(200)).body.length > 0);
   const availableRooms = await api
     .get(`/api/hotels/${hotelId}/rooms/available?checkIn=2027-01-20&checkOut=2027-01-21&page=2&limit=4`)
     .expect(200);
@@ -1218,6 +1321,11 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
   const first = await createFlight(outbound);
   const last = await createFlight(schedule('TS102', [to, from], 40, 200));
   const spare = await createFlight(schedule('TS103', [from, to], 21, 120));
+  const assignedFlights = await manage('get', `/api/flights/airline/${airline._id}`).expect(200);
+  assert.equal(assignedFlights.body.items.length, 3);
+  const reservedSeats = await send('get', `/api/flight-bookings/seats/${first._id}`, undefined, owner).expect(200);
+  assert.equal(reservedSeats.body.flightId, first._id);
+  assert.ok(Array.isArray(reservedSeats.body.reservedSeats));
   const fp = '/api/flights/' + first._id;
   await manage('patch', fp, { arrivalTime: day(20) + 'T12:15:00Z' }).expect(200);
   const added = (await manage('post', fp + '/cabins', { ...cabin, class: 'business', price: 300 }).expect(201)).body;
@@ -1267,6 +1375,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
       const intent = { id: 'pi_' + randomUUID(), client_secret: 'fixture-only', status: 'requires_payment_method',
         amount: Number(form.get('amount')), currency: form.get('currency'), metadata: {
           bookingId: form.get('metadata[bookingId]'), bookingType: form.get('metadata[bookingType]'),
+          purpose: form.get('metadata[purpose]'), flightChangeId: form.get('metadata[flightChangeId]'),
         } };
       intents.set(intent.id, intent);
       return Response.json(intent);
@@ -1298,6 +1407,26 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const confirmed = (await send('get', path).expect(200)).body;
     assert.equal(confirmed.status, 'confirmed');
     assert.ok(confirmed.bookingReference);
+    const changeQuote = (await send('post', path + '/confirmed-changes/quote', { legIndex: 0, flightId: spare._id }).expect(201)).body;
+    assert.equal(changeQuote.difference, 22);
+    const change = (await send('post', path + '/confirmed-changes', {
+      legIndex: 0, flightId: spare._id, idempotencyKey: 'flight-change-' + randomUUID(),
+    }).expect(201)).body;
+    assert.equal(change.payment.amount, 22);
+    intents.get(change.payment.providerPaymentIntentId).status = 'succeeded';
+    await send('post', paymentPath + change.payment._id + '/confirm').expect(201);
+    const repriced = (await send('get', path).expect(200)).body;
+    assert.equal(repriced.totalPrice, 392);
+    assert.equal(repriced.legs[0].flightId._id, spare._id);
+    const lowerQuote = (await send('post', path + '/confirmed-changes/quote', { legIndex: 0, flightId: first._id }).expect(201)).body;
+    assert.equal(lowerQuote.difference, -22);
+    const lower = (await send('post', path + '/confirmed-changes', {
+      legIndex: 0, flightId: first._id, idempotencyKey: 'flight-change-' + randomUUID(),
+    }).expect(201)).body;
+    assert.equal(lower.refunds[0].amount, 22);
+    const repricedBack = (await send('get', path).expect(200)).body;
+    assert.equal(repricedBack.totalPrice, 370);
+    assert.equal(repricedBack.legs[0].flightId._id, first._id);
     const ticket = await send('get', path + '/e-ticket').expect(200);
     assert.equal(ticket.body.subarray(0, 5).toString(), '%PDF-');
     await manage('get', fp + '/bookings').expect(200);
@@ -1310,12 +1439,20 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const generic = (await send('post', '/api/payments', { bookingType: 'flight', bookingId: separate._id }).expect(201)).body.payment;
     intents.get(generic.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + generic._id + '/confirm').expect(201);
+    const separateChange = (await send('post', bookingPath + '/' + separate._id + '/confirmed-changes', {
+      legIndex: 0, flightId: spare._id, idempotencyKey: 'flight-change-' + randomUUID(),
+    }).expect(201)).body;
+    intents.get(separateChange.payment.providerPaymentIntentId).status = 'succeeded';
+    await send('post', paymentPath + separateChange.payment._id + '/confirm').expect(201);
+    assert.equal((await send('get', bookingPath + '/' + separate._id).expect(200)).body.totalPrice, 140);
     stripeRefundStatus = 'pending';
     const pendingRefund = (await send('post', bookingPath + '/' + separate._id + '/refunds', { reason: 'Fixture cancellation' }).expect(201)).body;
     assert.equal(pendingRefund.status, 'processing');
+    assert.equal(pendingRefund.amount, 84);
+    assert.equal(pendingRefund.refunds.length, 2);
     assert.equal((await send('get', bookingPath + '/' + separate._id).expect(200)).body.status, 'cancelled');
     stripeRefundStatus = 'succeeded';
-    assert.deepEqual(refunds, [22200, 7200]);
+    assert.deepEqual(refunds, [2200, 22200, 2000, 6400]);
     const rejected = await createPayable(single);
     const rejectedPayment = (await send('post', '/api/payments', { bookingId: rejected._id }).expect(201)).body.payment;
     intents.get(rejectedPayment.providerPaymentIntentId).status = 'succeeded';
@@ -1347,7 +1484,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     assert.equal(zero.cancelled, true);
     assert.equal(await assignments.countDocuments(seat), 0);
     assert.equal((await send('get', nonrefundablePath).expect(200)).body.status, 'cancelled');
-    assert.deepEqual(refunds, [22200, 7200, 7200]);
+    assert.deepEqual(refunds, [2200, 22200, 2000, 6400, 7200]);
     const abandoned = await createPayable(single);
     const pending = (await send('post', '/api/payments', { bookingId: abandoned._id }).expect(201)).body.payment;
     await send('post', paymentPath + pending._id + '/cancel').expect(201);

@@ -10,6 +10,7 @@ export const query = (params: Query) => new URLSearchParams(
   Object.entries(params).filter(([, value]) => value !== "").map(([key, value]) => [key, String(value)]),
 );
 const root = "/itineraries";
+const demoFavoriteItineraryIds = new Set<string>();
 export const tripPath = (id: string) => root + "/" + encodeURIComponent(id);
 export type Mutation = { method: "POST" | "PATCH" | "DELETE"; path: string; body?: object };
 export async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
@@ -35,6 +36,36 @@ async function traveler() {
 
 export const itineraries = {
   traveler,
+  async favoriteList(page = 1): Promise<Result> {
+    if (demoMode) {
+      const result = await preview.list(1, null);
+      const results = result.results.filter((trip) => demoFavoriteItineraryIds.has(trip._id));
+      return { ...result, results, pagination: { page, totalPages: results.length ? 1 : 0 } };
+    }
+    const result = await request<{ items: Trip[]; pagination: { page: number; totalPages: number } }>(`/users/me/favorites/itineraries?page=${page}&limit=10`);
+    return { results: result.items, pagination: result.pagination };
+  },
+  async setFavorite(id: string, favorited: boolean) {
+    if (demoMode) {
+      const publicTrips = await preview.list(1, null);
+      if (favorited && !publicTrips.results.some((trip) => trip._id === id)) throw new Error("Only a public itinerary can be saved.");
+      if (favorited) demoFavoriteItineraryIds.add(id);
+      else demoFavoriteItineraryIds.delete(id);
+      return { itineraryId: id, favorited };
+    }
+    return request(`/users/me/favorites/itineraries/${encodeURIComponent(id)}`, favorited ? "POST" : "DELETE");
+  },
+  async pdf(id: string): Promise<Blob> {
+    if (demoMode) throw new Error("PDF download is not available in demo mode. Use Print and choose Save as PDF.");
+    const response = await fetchWithSession(base, tripPath(id) + "/pdf", {
+      credentials: "include", cache: "no-store",
+    }).catch(() => { throw new Error("Could not connect to the itinerary service. Try again."); });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new ApiRequestError(Array.isArray(data?.message) ? data.message.join(" · ") : data?.message || `PDF request failed (${response.status}).`, response.status);
+    }
+    return response.blob();
+  },
   async list(page: number, filters?: Filters): Promise<Result> {
     if (demoMode) return preview.list(page, filters ? null : (await traveler()).id!, filters);
     const path = filters ? root + "/public/search" : root;

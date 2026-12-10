@@ -25,7 +25,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { BudgetCategory, Visibility } from '../schemas/itinerary.schema.js';
+import { BudgetCategory, ItineraryBookingType, Visibility } from '../schemas/itinerary.schema.js';
 import { SearchHotelsDto } from '../../hotels/dto/search-hotels.dto.js';
 import { SearchFlightsDto } from '../../flights/dto/search-flights.dto.js';
 
@@ -73,6 +73,15 @@ export class ReorderDaysDto {
   @ArrayUnique()
   @IsMongoId({ each: true })
   dayIds: string[];
+}
+export class AttachItineraryBookingDto {
+  @ApiProperty({ enum: ItineraryBookingType })
+  @IsEnum(ItineraryBookingType)
+  bookingType: ItineraryBookingType;
+
+  @ApiProperty({ example: '507f1f77bcf86cd799439011' })
+  @IsMongoId()
+  bookingId: string;
 }
 export class ActivityCostDto {
   @ApiProperty({ minimum: 0 })
