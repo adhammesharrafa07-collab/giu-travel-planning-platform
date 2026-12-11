@@ -3,7 +3,7 @@ import { loadCommunityPosts } from "@/features/community/server";
 import { CommunityBrowser } from "@/components/community-browser";
 import type { Metadata } from "next";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Travel stories from the community",
   description: "Browse, search, and share travel stories, useful local tips, and field notes from the GIU Travel community.",

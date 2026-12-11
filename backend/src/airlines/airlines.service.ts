@@ -20,6 +20,7 @@ import { UpdateCancellationPolicyDto } from './dto/update-cancellation-policy.dt
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { UploadsService } from '../uploads/uploads.service.js';
 import type { UploadedImageFile } from '../uploads/uploads.service.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 @Injectable()
 export class AirlinesService {
@@ -149,7 +150,7 @@ export class AirlinesService {
     extraBaggagePricePerKg: dto.extraBaggagePricePerKg ?? 0,
     extraBagPrice: dto.extraBagPrice,
     maxExtraBagsPerPassenger: dto.maxExtraBagsPerPassenger,
-    currency: dto.currency?.toUpperCase() ?? 'USD',
+    currency: dto.currency?.toUpperCase() ?? PLATFORM_CURRENCY,
   };
 
   const updated = await airline.save();
@@ -187,6 +188,19 @@ async updateCancellationPolicy(
   });
   return updated;
 }
+
+  async removeLogo(id: string, actorId: string, role: string) {
+    await this.assertCanManageAirline(id, actorId, role);
+    const airline = await this.findById(id);
+    const oldPublicId = airline.logoPublicId;
+    if (!airline.logo && !oldPublicId) return airline;
+    airline.logo = null;
+    airline.logoPublicId = null;
+    await airline.save();
+    if (oldPublicId) await this.uploads.deleteImage(oldPublicId);
+    await this.auditLogsService.log({ actorId, action: 'airline.logo_removed', targetType: 'airline', targetId: id });
+    return airline;
+  }
 
   async updateLogo(id: string, actorId: string, role: string, file: UploadedImageFile) {
     await this.assertCanManageAirline(id, actorId, role);

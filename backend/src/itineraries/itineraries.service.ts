@@ -36,6 +36,7 @@ import {
   ItineraryListQueryDto,
   ItineraryHotelQueryDto,
   ItineraryFlightQueryDto,
+  ItineraryTripType,
   AttachItineraryBookingDto,
 } from './dto/itinerary.dto.js';
 import { UsersService } from '../users/users.service.js';
@@ -229,11 +230,20 @@ export class ItinerariesService {
     const filter: Record<string, unknown> = ownerId
       ? { ownerId: this.id(ownerId) }
       : { visibility: Visibility.PUBLIC, isHidden: { $ne: true } };
-    if (query.q)
-      filter.title = {
-        $regex: query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-        $options: 'i',
-      };
+    if (query.q?.trim()) {
+      const pattern = new RegExp(query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const { countries, cities } = await this.reference.matchingLocations(pattern);
+      filter.$and = [{ $or: [
+        { title: pattern },
+        { countryCodes: { $in: countries } },
+        { countryCode: { $in: countries } },
+        { 'days.cityId': { $in: cities } },
+      ] }];
+    }
+    if (query.minDays && query.maxDays && query.minDays > query.maxDays)
+      throw new BadRequestException('Minimum days cannot exceed maximum days');
+    if (query.minDays) filter['days.' + (query.minDays - 1)] = { $exists: true };
+    if (query.maxDays) filter['days.' + query.maxDays] = { $exists: false };
     if (query.countryCode)
       filter.$or = [
         { countryCode: query.countryCode },
@@ -366,6 +376,8 @@ export class ItinerariesService {
   async addDay(id: string, ownerId: string, dto: CreateDayDto) {
     const doc = await this.owned(id, ownerId);
     await this.reference.city(dto.cityId);
+    if (doc.days.length >= 60)
+      throw new BadRequestException('An itinerary can contain at most 60 days');
     doc.days.push({
       _id: new Types.ObjectId(),
       cityId: dto.cityId,
@@ -604,6 +616,7 @@ export class ItinerariesService {
     const doc = await this.owned(id, ownerId);
     const currency =
       requestedCurrency ??
+      (await this.users.findById(ownerId))?.preferredCurrency ??
       (await this.reference.country(doc.countryCode)).currency;
     await this.reference.currency(currency);
     const all = [
@@ -752,6 +765,12 @@ export class ItinerariesService {
           for (const image of activity.images) {
             // Duplicate uploaded bytes through the same validated service so the
             // original and clone can remove their media independently.
+            if (image.publicId?.startsWith('server-')) {
+              const upload = await this.uploads.saveImage(await this.uploads.readImage(image.publicId));
+              copiedImages.push(upload);
+              images.push({ _id: new Types.ObjectId(), ...upload });
+              continue;
+            }
             const url = new URL(image.imageUrl);
             if (
               url.protocol !== 'https:' ||
@@ -875,32 +894,39 @@ export class ItinerariesService {
     query: ItineraryFlightQueryDto,
   ) {
     const doc = await this.owned(id, ownerId);
-    const from = this.day(doc, query.fromDayId);
-    const to = this.day(doc, query.toDayId);
-    if (from.order >= to.order || from.cityId === to.cityId)
+    const first = doc.days[0];
+    const last = doc.days[doc.days.length - 1];
+    if (!first || !last)
       throw new BadRequestException(
-        'Choose an earlier origin day and a later destination day in different cities',
+        'Add at least one day with a city before searching flights',
       );
-    const originAirportId = await this.reference.airport(
-      from.cityId,
-      query.originAirportId,
-    );
+    // ITN-26: the destination is an airport in the first day's city.
     const destinationAirportId = await this.reference.airport(
-      to.cityId,
+      first.cityId,
       query.destinationAirportId,
     );
-    const { fromDayId: _from, toDayId: _to, ...filters } = query;
+    if (destinationAirportId === query.originAirportId)
+      throw new BadRequestException(
+        'Choose an origin airport different from the destination airport',
+      );
+    const tripType = query.tripType ?? (query.returnDate ? ItineraryTripType.ROUND_TRIP : ItineraryTripType.ONE_WAY);
+    const departureDate = query.departureDate ?? first.date;
+    const returnDate = tripType === ItineraryTripType.ROUND_TRIP ? (query.returnDate ?? last.date) : undefined;
+    if (returnDate && returnDate < departureDate)
+      throw new BadRequestException('The return date must be on or after the outbound date');
+    const { tripType: _tripType, ...filters } = query;
     const parameters = Object.assign(new SearchFlightsDto(), filters, {
-      originAirportId,
       destinationAirportId,
-      departureDate: to.date,
+      departureDate,
+      returnDate,
     });
     return {
       context: {
-        fromDayId: query.fromDayId,
-        toDayId: query.toDayId,
-        departureDate: to.date,
-        originAirportId,
+        cityId: first.cityId,
+        tripType,
+        departureDate,
+        returnDate: returnDate ?? null,
+        originAirportId: query.originAirportId,
         destinationAirportId,
       },
       ...(await this.flights.search(parameters)),

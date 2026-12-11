@@ -1,3 +1,5 @@
+import sharp from 'sharp';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { CloudinaryService } from '../cloudinary/cloudinary.service.js';
@@ -13,14 +15,15 @@ describe('UploadsService', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     const module = await Test.createTestingModule({
-      providers: [UploadsService, { provide: CloudinaryService, useValue: cloudinary }],
+      providers: [UploadsService, { provide: getConnectionToken(), useValue: {} }, { provide: CloudinaryService, useValue: cloudinary }],
     }).compile();
     service = module.get(UploadsService);
   });
 
   it('accepts a supported image and uses the platform upload folder', async () => {
     cloudinary.uploadImage.mockResolvedValue({ imageUrl: 'https://cdn.example/image.webp', publicId: 'image-1' });
-    const image = { buffer: Buffer.from('image'), mimetype: 'image/jpeg', size: 5 };
+    const buffer = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'white' } }).jpeg().toBuffer();
+    const image = { buffer, mimetype: 'image/jpeg', size: buffer.length };
 
     await expect(service.saveImage(image)).resolves.toEqual({
       imageUrl: 'https://cdn.example/image.webp', publicId: 'image-1',
@@ -29,6 +32,7 @@ describe('UploadsService', () => {
   });
 
   it.each([
+    [{ buffer: Buffer.from('fake'), mimetype: 'image/png', size: 4 }, 'valid JPEG or PNG'],
     [undefined, 'An image file is required.'],
     [{ buffer: Buffer.from('image'), mimetype: 'image/gif', size: 5 }, 'Only JPEG and PNG images are allowed.'],
     [{ buffer: Buffer.alloc(5 * 1024 * 1024 + 1), mimetype: 'image/png', size: 5 * 1024 * 1024 + 1 }, 'Image size must not exceed 5 MB.'],

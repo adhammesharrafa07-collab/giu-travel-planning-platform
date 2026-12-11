@@ -23,7 +23,12 @@
     "test:member8": "npm run build && node --use-system-ca --test scripts/member8.test.mjs",
     "start:member8-local": "npm run build && node --use-system-ca scripts/member8-local.mjs",
     "seed": "node --use-system-ca --env-file=.env scripts/seed.mjs",
-    "seed:check": "node scripts/seed.mjs --dry-run"
+    "seed:check": "node scripts/seed.mjs --dry-run",
+    "eval:files": "node scripts/evaluation-files.mjs",
+    "eval:seed": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs seed",
+    "eval:reset": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs reset",
+    "eval:reapply": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs reapply",
+    "eval:wipe": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs wipe"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -43,7 +48,8 @@
     "multer": "^2.5.0",
     "nodemailer": "^10.6.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.15",
@@ -60,6 +66,7 @@
     "mongodb-memory-server": "^11.3.0",
     "oxlint": "^1.58.0",
     "oxlint-tsgolint": "^7.0.2001",
+    "playwright-core": "^1.65.2",
     "prettier": "^3.4.2",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",

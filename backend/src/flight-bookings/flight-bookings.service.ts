@@ -27,6 +27,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FLIGHT_HOLD_DURATION_MS } from './flight-bookings.constants.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
 import { FlightChange, FlightChangeDocument, FlightChangeStatus } from './schemas/flight-change.schema.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 export function passengerTypeAt(dateOfBirth: string, departure: Date): PassengerType {
   const birth = new Date(dateOfBirth);
@@ -86,6 +87,8 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit() {
+    // A shared-database smoke run must not advance unrelated reservations.
+    if (process.env.ISOLATED_SMOKE_RUN === 'true') return;
     await this.flightBookingModel.db.collection('flightseatreservations').createIndex({ flightId: 1, seatNumber: 1 }, { unique: true });
     this.expiryTimer = setInterval(() => {
       void this.sweepBookingLifecycle().catch((error: unknown) => {
@@ -105,6 +108,64 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       .find({ flightId: new Types.ObjectId(flightId) }, { projection: { _id: 0, seatNumber: 1 } })
       .toArray();
     return { flightId, reservedSeats: reservations.map((reservation) => String(reservation.seatNumber).toUpperCase()) };
+  }
+
+  private validateSeats(
+    legs: { flightId: string; seatCount: number }[],
+    passengers: { passengerType?: PassengerType }[],
+    selectedSeats: NonNullable<CreateFlightBookingDto['selectedSeats']>,
+  ) {
+    if (selectedSeats.length) {
+      const legIds = new Set(legs.map((leg) => leg.flightId));
+      const seatKeys = new Set<string>();
+      const passengerKeys = new Set<string>();
+      for (const selection of selectedSeats) {
+        if (!legIds.has(selection.flightId) || !Number.isInteger(selection.passengerIndex) || selection.passengerIndex < 0 || selection.passengerIndex >= passengers.length || passengers[selection.passengerIndex]?.passengerType === PassengerType.INFANT)
+          throw new BadRequestException('Seat selection must reference a booked flight and passenger');
+        const seatKey = `${selection.flightId}:${selection.seatNumber.toUpperCase()}`;
+        const passengerKey = `${selection.flightId}:${selection.passengerIndex}`;
+        if (seatKeys.has(seatKey) || passengerKeys.has(passengerKey)) throw new BadRequestException('Seat and passenger assignments must be unique per flight');
+        seatKeys.add(seatKey); passengerKeys.add(passengerKey);
+      }
+      if (legs.some((leg) => selectedSeats.filter((seat) => seat.flightId === leg.flightId).length !== leg.seatCount))
+        throw new BadRequestException('Select one seat for each passenger on every leg, or omit seat selection');
+    }
+  }
+
+  async updateSeats(id: string, userId: string, seats: NonNullable<CreateFlightBookingDto['selectedSeats']>) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid booking ID');
+    const db = this.flightBookingModel.db;
+    const locks = db.collection('flightseatreservations');
+    try {
+      return await db.transaction(async session => {
+        const booking = await this.flightBookingModel.findOne({ _id: id, userId: new Types.ObjectId(userId) }).session(session);
+        if (!booking) throw new NotFoundException('Booking not found');
+        if (booking.status !== FlightBookingStatus.HELD || booking.holdExpiresAt <= new Date())
+          throw new ConflictException('Seat selection requires an active hold');
+        this.validateSeats(booking.legs.map(l => ({ flightId: String(l.flightId), seatCount: l.seatCount })), booking.passengers, seats);
+        const selectedSeats = seats.map(s => ({ flightId: new Types.ObjectId(s.flightId), passengerIndex: s.passengerIndex, seatNumber: s.seatNumber }));
+        // Retain unchanged unique keys even when two passengers swap places.
+        const existing = await locks.find({ bookingId: booking._id }, { session }).toArray();
+        for (const lock of existing) {
+          const next = selectedSeats.find(s => s.flightId.equals(lock.flightId) && s.seatNumber === lock.seatNumber);
+          if (next) await locks.updateOne({ _id: lock._id }, { $set: { passengerIndex: next.passengerIndex } }, { session });
+          else await locks.deleteOne({ _id: lock._id }, { session });
+        }
+        for (const seat of selectedSeats) {
+          if (!existing.some(l => seat.flightId.equals(l.flightId) && seat.seatNumber === l.seatNumber))
+            await locks.insertOne({ ...seat, bookingId: booking._id, createdAt: new Date() }, { session });
+        }
+        const updated = await this.flightBookingModel.findOneAndUpdate(
+          { _id: booking._id, status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+          { $set: { selectedSeats } }, { session, returnDocument: 'after' });
+        if (!updated) throw new ConflictException('Hold expired');
+        return updated;
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 11000)
+        throw new ConflictException('That seat was selected by another booking');
+      throw error;
+    }
   }
 
   async createForUser(dto: CreateFlightBookingDto, userId: string) {
@@ -132,21 +193,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Each flight leg must reserve one seat for every adult and child; infants do not occupy seats');
 
     const selectedSeats = dto.selectedSeats ?? [];
-    if (selectedSeats.length) {
-      const legIds = new Set(dto.legs.map((leg) => leg.flightId));
-      const seatKeys = new Set<string>();
-      const passengerKeys = new Set<string>();
-      for (const selection of selectedSeats) {
-        if (!legIds.has(selection.flightId) || !Number.isInteger(selection.passengerIndex) || selection.passengerIndex < 0 || selection.passengerIndex >= passengers.length || passengers[selection.passengerIndex]?.passengerType === PassengerType.INFANT)
-          throw new BadRequestException('Seat selection must reference a booked flight and passenger');
-        const seatKey = `${selection.flightId}:${selection.seatNumber.toUpperCase()}`;
-        const passengerKey = `${selection.flightId}:${selection.passengerIndex}`;
-        if (seatKeys.has(seatKey) || passengerKeys.has(passengerKey)) throw new BadRequestException('Seat and passenger assignments must be unique per flight');
-        seatKeys.add(seatKey); passengerKeys.add(passengerKey);
-      }
-      if (dto.legs.some((leg) => selectedSeats.filter((seat) => seat.flightId === leg.flightId).length !== leg.seatCount))
-        throw new BadRequestException('Select one seat for each passenger on every leg, or omit seat selection');
-    }
+    this.validateSeats(dto.legs, passengers, selectedSeats);
     const hasTx = typeof this.flightBookingModel.db?.startSession === 'function';
     if (hasTx) {
       const session = await this.flightBookingModel.db.startSession();
@@ -167,7 +214,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
             if (flight.status !== FlightStatus.SCHEDULED) {
               throw new BadRequestException('Flight is not available for booking');
             }
-            if (cabin.currency.toUpperCase() !== 'USD') {
+            if (cabin.currency.toUpperCase() !== PLATFORM_CURRENCY) {
               throw new BadRequestException('All prices must use the platform currency (USD)');
             }
             if (currency && currency !== cabin.currency.toUpperCase()) {
@@ -215,7 +262,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
                   }),
                 ),
                 totalPrice,
-                currency: currency ?? 'USD',
+                currency: currency ?? PLATFORM_CURRENCY,
                 status: FlightBookingStatus.HELD,
                 holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS),
                 policiesSnapshot: await this.buildPoliciesSnapshot(dto.legs),
@@ -269,7 +316,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
           if (flight.status !== FlightStatus.SCHEDULED) {
             throw new BadRequestException('Flight is not available for booking');
           }
-          if (cabin.currency.toUpperCase() !== 'USD') {
+          if (cabin.currency.toUpperCase() !== PLATFORM_CURRENCY) {
             throw new BadRequestException('All prices must use the platform currency (USD)');
           }
           if (currency && currency !== cabin.currency.toUpperCase()) {
@@ -315,7 +362,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
             }),
           ),
           totalPrice,
-          currency: currency ?? 'USD',
+          currency: currency ?? PLATFORM_CURRENCY,
           status: FlightBookingStatus.HELD,
           holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS),
           policiesSnapshot: await this.buildPoliciesSnapshot(dto.legs),
@@ -435,25 +482,10 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Cancel the pending payment before cancelling this booking');
     }
 
-    const cancelled = await this.flightBookingModel.findOneAndUpdate(
-      { _id: booking._id, userId: new Types.ObjectId(userId), status: FlightBookingStatus.HELD },
-      { $set: { status: FlightBookingStatus.CANCELLED, cancelledAt: new Date() } },
-      { returnDocument: 'after' },
-    ).exec();
-    if (!cancelled) throw new BadRequestException('Booking is no longer cancellable');
-
-    await Promise.all(
-      booking.legs.map((leg) =>
-        this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-      ),
-    );
-    await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: booking._id });
-    await this.notificationsService.notify(
-      userId, NotificationType.BOOKING_CANCELLED, 'Your held flight booking was cancelled.',
-      { bookingId: String(cancelled._id) },
-    );
+    const cancelled = await this.expireOne(booking._id, true);
+    if (!cancelled) throw new ConflictException('Booking is no longer held');
     await this.auditLogsService.log({
-      actorId: userId, action: 'flight_booking_cancelled', targetType: 'flight_booking',
+      actorId: userId, action: 'flight_hold_released', targetType: 'flight_booking',
       targetId: String(cancelled._id),
     });
     return cancelled;
@@ -470,7 +502,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     if (booking.legs.some((leg, index) => index !== legIndex && String(leg.flightId) === newFlightId)) throw new BadRequestException('A flight can only appear once in a booking');
     if (String(oldLeg.flightId) === newFlightId) throw new BadRequestException('Replacement flight must differ from current flight');
     const { flight, cabin } = await this.flightsService.reserveSeats(newFlightId, oldLeg.cabinClass, oldLeg.seatCount);
-    if (flight.status !== FlightStatus.SCHEDULED || String(cabin.currency).toUpperCase() !== 'USD') {
+    if (flight.status !== FlightStatus.SCHEDULED || String(cabin.currency).toUpperCase() !== PLATFORM_CURRENCY) {
       await this.flightsService.releaseHeldSeats(newFlightId, oldLeg.cabinClass, oldLeg.seatCount);
       throw new BadRequestException('Replacement flight is not available in the platform currency');
     }
@@ -486,13 +518,13 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       oldLeg.flightId = new Types.ObjectId(newFlightId);
       oldLeg.unitPrice = cabin.price;
       oldLeg.baggageFee = baggageFee;
-      oldLeg.currency = 'USD';
+      oldLeg.currency = PLATFORM_CURRENCY;
       booking.selectedSeats = (booking.selectedSeats ?? []).filter((seat) => String(seat.flightId) !== oldFlightId);
       const passengerTypes = booking.passengers.map((passenger) => passenger.passengerType ?? PassengerType.ADULT);
       booking.totalPrice = booking.legs.reduce((sum, leg) =>
         sum + calculatePassengerFare(leg.unitPrice, passengerTypes) + (leg.baggageFee ?? 0), 0);
       booking.policiesAcceptedAt = null;
-      booking.currency = 'USD';
+      booking.currency = PLATFORM_CURRENCY;
       booking.policiesSnapshot = await this.buildPoliciesSnapshot(booking.legs.map((leg) => ({ flightId: String(leg.flightId), cabinClass: leg.cabinClass as CreateFlightBookingDto['legs'][number]['cabinClass'], seatCount: leg.seatCount })));
       await booking.save();
     } catch (error) {
@@ -684,7 +716,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
         let resultBooking: FlightBookingDocument | null = null;
         await session.withTransaction(async () => {
           const booking = await this.flightBookingModel.findOneAndUpdate(
-            { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+            { _id: new Types.ObjectId(bookingId), paymentId: new Types.ObjectId(paymentId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
             { $set: {
               status: FlightBookingStatus.CONFIRMED,
               paymentId: new Types.ObjectId(paymentId),
@@ -714,7 +746,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
       }
     } else {
       const booking = await this.flightBookingModel.findOneAndUpdate(
-        { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+        { _id: new Types.ObjectId(bookingId), paymentId: new Types.ObjectId(paymentId), status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
         { $set: {
           status: FlightBookingStatus.CONFIRMED,
           paymentId: new Types.ObjectId(paymentId),
@@ -855,60 +887,6 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     return false;
   }
 
-  async reholdFailedBookingForRetry(bookingId: string, userId: string) {
-    const booking = await this.findByIdForUser(bookingId, userId);
-    if (!booking || booking.status !== FlightBookingStatus.FAILED) {
-      throw new ConflictException('Only a failed booking can be retried');
-    }
-    const reserved: FlightBookingDocument['legs'] = [];
-    try {
-      for (const leg of booking.legs) {
-        await this.flightsService.reserveSeats(String(leg.flightId), leg.cabinClass, leg.seatCount);
-        reserved.push(leg);
-      }
-    } catch (error) {
-      await Promise.all(reserved.map((leg) =>
-        this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-      ));
-      throw error;
-    }
-    const updated = await this.flightBookingModel.findOneAndUpdate(
-      { _id: booking._id, userId: new Types.ObjectId(userId), status: FlightBookingStatus.FAILED },
-      { $set: { status: FlightBookingStatus.HELD, holdExpiresAt: new Date(Date.now() + FLIGHT_HOLD_DURATION_MS), expiredAt: null } },
-      { returnDocument: 'after' },
-    ).exec();
-    if (!updated) {
-      await Promise.all(reserved.map((leg) =>
-        this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-      ));
-      throw new ConflictException('Booking could not be re-held');
-    }
-    return updated;
-  }
-
-  async markPaymentFailed(bookingId: string) {
-    if (!Types.ObjectId.isValid(bookingId)) return false;
-    const booking = await this.flightBookingModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(bookingId), status: FlightBookingStatus.HELD },
-      { $set: { status: FlightBookingStatus.FAILED } },
-      { returnDocument: 'after' },
-    ).exec();
-    if (!booking) return false;
-    await Promise.all(booking.legs.map((leg) =>
-      this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-    ));
-    await this.notificationsService.notify(
-      String(booking.userId), NotificationType.BOOKING_CANCELLED,
-      'Your payment failed and the held flight seats were released.',
-      { bookingId: String(booking._id) },
-    );
-    await this.auditLogsService.log({
-      actorId: String(booking.userId), action: 'flight_booking_payment_failed',
-      targetType: 'flight_booking', targetId: String(booking._id),
-    });
-    return true;
-  }
-
   async handleFlightModified(flightId: string) {
     const bookings = await this.findAffectedBookings(flightId);
     for (const booking of bookings) {
@@ -968,54 +946,37 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
     return { legs: policies };
   }
 
-  private async expireHolds(userId: string) {
-    const expired = await this.flightBookingModel.find({
-      userId: new Types.ObjectId(userId),
-      status: FlightBookingStatus.HELD,
-      holdExpiresAt: { $lte: new Date() },
-    }).exec();
-
-    for (const booking of expired) {
-      const updated = await this.flightBookingModel.findOneAndUpdate(
-        { _id: booking._id, status: FlightBookingStatus.HELD, holdExpiresAt: { $lte: new Date() } },
-        { $set: { status: FlightBookingStatus.EXPIRED, expiredAt: new Date() } },
+  private async expireOne(id: Types.ObjectId, surrender = false) {
+    const now = new Date();
+    const expired = await this.flightBookingModel.db.transaction(async session => {
+      const booking = await this.flightBookingModel.findOneAndUpdate(
+        { _id: id, status: FlightBookingStatus.HELD, ...(surrender ? {} : { holdExpiresAt: { $lte: now } }) },
+        { $set: { status: FlightBookingStatus.EXPIRED, expiredAt: now, ...(surrender ? { holdExpiresAt: now } : {}) } },
+        { session, returnDocument: 'after' },
       ).exec();
-      if (updated) {
-        await Promise.all(booking.legs.map((leg) =>
-          this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-        ));
-        await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: booking._id });
-        await this.notificationsService.notify(
-          String(booking.userId), NotificationType.BOOKING_EXPIRED,
-          'Your flight booking hold expired and the seats were released.',
-          { bookingId: String(booking._id) },
-        );
+      if (!booking) return null;
+      for (const leg of booking.legs) {
+        await this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount, session);
       }
+      await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: id }, { session });
+      return booking;
+    });
+    if (expired) {
+      await this.notificationsService.notify(
+        String(expired.userId), NotificationType.BOOKING_EXPIRED,
+        'Your flight hold ended and the seats were released.', { bookingId: String(id) },
+      );
     }
+    return expired;
   }
 
-  private async expireAllHolds() {
+  private async expireHolds(userId?: string) {
     const expired = await this.flightBookingModel.find({
+      ...(userId ? { userId: new Types.ObjectId(userId) } : {}),
       status: FlightBookingStatus.HELD,
       holdExpiresAt: { $lte: new Date() },
     }).exec();
-    for (const booking of expired) {
-      const updated = await this.flightBookingModel.findOneAndUpdate(
-        { _id: booking._id, status: FlightBookingStatus.HELD, holdExpiresAt: { $lte: new Date() } },
-        { $set: { status: FlightBookingStatus.EXPIRED, expiredAt: new Date() } },
-      ).exec();
-      if (updated) {
-        await Promise.all(booking.legs.map((leg) =>
-          this.flightsService.releaseHeldSeats(String(leg.flightId), leg.cabinClass, leg.seatCount),
-        ));
-        await this.flightBookingModel.db.collection('flightseatreservations').deleteMany({ bookingId: booking._id });
-        await this.notificationsService.notify(
-          String(booking.userId), NotificationType.BOOKING_EXPIRED,
-          'Your flight booking hold expired and the seats were released.',
-          { bookingId: String(booking._id) },
-        );
-      }
-    }
+    for (const booking of expired) await this.expireOne(booking._id);
   }
 
   private async completeArrivedBookings() {
@@ -1042,7 +1003,7 @@ export class FlightBookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async sweepBookingLifecycle() {
-    await this.expireAllHolds();
+    await this.expireHolds();
     await this.completeArrivedBookings();
   }
 }

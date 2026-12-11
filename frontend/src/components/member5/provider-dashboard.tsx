@@ -18,6 +18,7 @@ import {
   type ProviderAirline,
   type ProviderHotel,
 } from "@/lib/provider-dashboard";
+import { PLATFORM_CURRENCY } from '@/lib/currency';
 import "./provider-dashboard.css";
 
 type Role = "airline_moderator" | "hotel_moderator";
@@ -37,7 +38,7 @@ const errorText = (value: unknown) =>
 const money = (amount: number) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "USD",
+    currency: PLATFORM_CURRENCY,
     maximumFractionDigits: 2,
   }).format(amount);
 const dateText = (value: string) =>
@@ -273,7 +274,8 @@ export function ProviderDashboard({ role }: { role: Role }) {
     try {
       const result = await providerApi.replyToHotelReview(reviewId, text);
       setHotelReviews(current => current.map(item => idOf(item) === reviewId ? { ...item, moderatorReply: result.moderatorReply } : item));
-      setReviewReplies(current => ({ ...current, [reviewId]: "" }));
+      // Drop the draft so the textarea shows the saved reply.
+      setReviewReplies(current => { const next = { ...current }; delete next[reviewId]; return next; });
       setNotice("Your reply has been posted.");
     } catch (reason) { setError(errorText(reason)); }
     finally { setReplyBusy(null); }
@@ -346,7 +348,7 @@ export function ProviderDashboard({ role }: { role: Role }) {
       Number(airline ? rule.hoursBeforeDeparture : rule.hoursBeforeCheckIn),
     );
     if (new Set(thresholds).size !== thresholds.length) {
-      setError("Each cancellation tier needs a unique hour threshold.");
+      setError("Each cancellation tier needs a unique day threshold.");
       return;
     }
     if (airline)
@@ -355,7 +357,7 @@ export function ProviderDashboard({ role }: { role: Role }) {
           ...Object.fromEntries(
             Object.entries(baggageForm).map(([k, v]) => [k, Number(v)]),
           ),
-          currency: "USD",
+          currency: PLATFORM_CURRENCY,
         });
         await providerApi.airlinePolicy(providerId, {
           rules: airlineRules.map((r) => ({
@@ -432,7 +434,7 @@ export function ProviderDashboard({ role }: { role: Role }) {
             price: Number(cabinForm.price),
             freeBaggageCount: Number(cabinForm.freeBaggageCount),
             maxWeightKgPerBag: Number(cabinForm.maxWeightKgPerBag),
-            currency: "USD",
+            currency: PLATFORM_CURRENCY,
           },
         ],
       });
@@ -867,6 +869,7 @@ export function ProviderDashboard({ role }: { role: Role }) {
                 )}
               </div>
               {airline ? (
+                <>
                 <MediaUpload
                   label="Airline logo"
                   helper="JPG or PNG · up to 5 MB · one logo"
@@ -874,6 +877,11 @@ export function ProviderDashboard({ role }: { role: Role }) {
                   busy={uploadBusy}
                   onFile={(file) => void uploadImage(file, "logo")}
                 />
+                {(profile as ProviderAirline).logo && <button type="button" disabled={busy || uploadBusy}
+                  onClick={() => void run(async () => setProfile(await providerApi.removeLogo(providerId)), "Logo removed.")}>
+                  Remove logo
+                </button>}
+                </>
               ) : (
                 <HotelPhotos
                   hotel={profile as ProviderHotel}
@@ -977,15 +985,24 @@ export function ProviderDashboard({ role }: { role: Role }) {
                     true,
                   )
                 }
+                onDeactivate={(room) => {
+                  if (window.confirm(`Deactivate room ${room.roomName}? It will leave search results.`)) {
+                    void run(
+                      () => providerApi.updateRoom(providerId, idOf(room), { isActive: false }),
+                      "Room deactivated.",
+                      true,
+                    );
+                  }
+                }}
                 onDelete={(room) => {
                   if (
                     window.confirm(
-                      `Deactivate room ${room.roomName}? Active reservations will prevent this change.`,
+                      `Permanently delete room ${room.roomName}? Only rooms with no reservation history can be deleted.`,
                     )
                   )
                     void run(
                       () => providerApi.deleteRoom(providerId, idOf(room)),
-                      "Room deactivated.",
+                      "Room deleted.",
                       true,
                     );
                 }}
@@ -1025,9 +1042,9 @@ export function ProviderDashboard({ role }: { role: Role }) {
                       [
                         "extraBaggagePricePerKg",
                         "Extra weight price",
-                        "USD / kg",
+                        `${PLATFORM_CURRENCY} / kg`,
                       ],
-                      ["extraBagPrice", "Extra bag price", "USD / bag"],
+                      ["extraBagPrice", "Extra bag price", `${PLATFORM_CURRENCY} / bag`],
                       [
                         "maxExtraBagsPerPassenger",
                         "Maximum extra bags",
@@ -1133,7 +1150,7 @@ export function ProviderDashboard({ role }: { role: Role }) {
                 </>
               )}
               <div className="p5-form-actions">
-                <small>Values are submitted in USD where applicable.</small>
+                <small>Values are submitted in {PLATFORM_CURRENCY} where applicable.</small>
                 <button className="p5-button p5-button-primary" disabled={busy}>
                   {busy ? "Saving…" : "Save policies"} <span>→</span>
                 </button>
@@ -1503,7 +1520,7 @@ function PolicyTiers({
           onClick={() =>
             setRules([
               ...rules,
-              { [thresholdKey]: "12", refundPercentage: "25" },
+              { [thresholdKey]: "0", refundPercentage: "25" },
             ])
           }
         >
@@ -1512,17 +1529,17 @@ function PolicyTiers({
       </div>
       {rules.map((rule, index) => (
         <div className="p5-tier-row" key={index}>
-          <Field label="Threshold (hours)">
+          <Field label="Threshold (days)">
             <input
               type="number"
               min="0"
               required
-              value={rule[thresholdKey] ?? ""}
+              value={rule[thresholdKey] ? Number(rule[thresholdKey]) / 24 : ""}
               onChange={(e) =>
                 setRules(
                   rules.map((item, i) =>
                     i === index
-                      ? { ...item, [thresholdKey]: e.target.value }
+                      ? { ...item, [thresholdKey]: e.target.value === "" ? "" : String(Number(e.target.value) * 24) }
                       : item,
                   ),
                 )
@@ -1834,7 +1851,7 @@ function AirlineInventory({
               onChange={(e) => setCabin({ ...cabin, capacity: e.target.value })}
             />
           </Field>
-          <Field label="Price · USD">
+          <Field label={`Price · ${PLATFORM_CURRENCY}`}>
             <input
               type="number"
               min="0.01"
@@ -2074,11 +2091,11 @@ function AirlineInventory({
                             }
                           />
                           <input
-                            aria-label="New cabin price USD"
+                            aria-label={`New cabin price ${PLATFORM_CURRENCY}`}
                             type="number"
                             min="0.01"
                             step="0.01"
-                            placeholder="USD"
+                            placeholder={PLATFORM_CURRENCY}
                             value={edit.price}
                             onChange={(e) =>
                               setEdit({ ...edit, price: e.target.value })
@@ -2124,7 +2141,7 @@ function AirlineInventory({
                                 maxWeightKgPerBag: Number(
                                   edit.maxWeightKgPerBag,
                                 ),
-                                currency: "USD",
+                                currency: PLATFORM_CURRENCY,
                               })
                             }
                           >
@@ -2276,6 +2293,7 @@ function HotelInventory({
   onCreate,
   onUpdate,
   onDelete,
+  onDeactivate,
   range,
   setRange,
   calendar,
@@ -2298,6 +2316,7 @@ function HotelInventory({
   onCreate: (e: React.FormEvent) => void;
   onUpdate: (r: HotelRoom, b: Record<string, unknown>) => void;
   onDelete: (r: HotelRoom) => void;
+  onDeactivate: (r: HotelRoom) => void;
   range: { start: string; end: string };
   setRange: (v: typeof range) => void;
   calendar: CalendarSlot[];
@@ -2365,7 +2384,7 @@ function HotelInventory({
               onChange={(e) => setForm({ ...form, capacity: e.target.value })}
             />
           </Field>
-          <Field label="Nightly price · USD">
+          <Field label={`Nightly price · ${PLATFORM_CURRENCY}`}>
             <input
               type="number"
               min="0.01"
@@ -2450,9 +2469,16 @@ function HotelInventory({
                       <button
                         className="p5-small-button p5-danger-button"
                         disabled={r.isActive === false}
-                        onClick={() => onDelete(r)}
+                        onClick={() => onDeactivate(r)}
                       >
                         Deactivate
+                      </button>
+                      <button
+                        className="p5-small-button p5-danger-button"
+                        disabled={busy}
+                        onClick={() => onDelete(r)}
+                      >
+                        Delete
                       </button>
                     </td>
                   </tr>
@@ -2532,6 +2558,32 @@ function HotelInventory({
                             Save room
                           </button>
                         </div>
+                        <form className="p5-block-form" onSubmit={event => {
+                          event.preventDefault();
+                          const formData = new FormData(event.currentTarget);
+                          const start = String(formData.get("start"));
+                          const end = String(formData.get("end"));
+                          onUpdate(r, { bookableRanges: [...(r.bookableRanges ?? []), { start, end }] });
+                        }}>
+                          <h3>Bookable nights</h3>
+                          {!r.bookableRanges?.length && <p>All nights are open unless blocked. Adding a range restricts booking to the listed dates.</p>}
+                          {r.bookableRanges?.map((range, index) => (
+                            <p key={range.start}>{range.start} through {range.end}{" "}
+                              <button type="button" className="p5-small-button" disabled={busy} onClick={() => {
+                                if (window.confirm(r.bookableRanges?.length === 1
+                                  ? "Remove this restriction and open all unblocked nights?"
+                                  : "Remove this bookable date range?")) {
+                                  onUpdate(r, { bookableRanges: r.bookableRanges?.filter((_, i) => i !== index) });
+                                }
+                              }}>Remove range</button>
+                            </p>
+                          ))}
+                          <div className="p5-form-grid">
+                            <Field label="First night"><input name="start" type="date" required /></Field>
+                            <Field label="Last night"><input name="end" type="date" required /></Field>
+                          </div>
+                          <button className="p5-small-button" disabled={busy}>Add date range</button>
+                        </form>
                       </td>
                     </tr>
                   )}

@@ -32,6 +32,7 @@ import { ReviewsModule } from './reviews/reviews.module.js';
     // Load environment variables from backend/.env
     ConfigModule.forRoot({
       isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
     }),
 
     // Configure JWT authentication
@@ -58,6 +59,7 @@ import { ReviewsModule } from './reviews/reviews.module.js';
 
         return {
           uri: configService.getOrThrow<string>('MONGODB_URI'),
+          ...(process.env.ISOLATED_SMOKE_RUN === 'true' ? { autoIndex: false, autoCreate: false } : {}),
           connectionFactory: (connection) => {
             connection.on('connected', () => {
               console.log('Successfully connected to MongoDB Atlas');

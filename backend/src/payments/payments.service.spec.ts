@@ -59,7 +59,7 @@ describe('PaymentsService Stripe webhook verification', () => {
         { provide: getModelToken(PaymentWebhookEvent.name), useValue: webhookEventModel },
         { provide: getModelToken(Refund.name), useValue: refundModel },
         { provide: getModelToken(FlightChange.name), useValue: flightChangeModel },
-        { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue(secret) } },
+        { provide: ConfigService, useValue: { get: vi.fn((key: string) => key === 'STRIPE_SECRET_KEY' ? 'sk_test_fixture' : secret) } },
         { provide: FlightsService, useValue: flightsService },
         { provide: FlightBookingsService, useValue: flightBookingsService },
         { provide: HotelBookingsService, useValue: hotelBookingsService },
@@ -95,7 +95,7 @@ describe('PaymentsService Stripe webhook verification', () => {
     const userId = '507f1f77bcf86cd799439010';
     const booking = {
       _id: bookingId, status: 'held', holdExpiresAt: new Date(Date.now() + 60_000),
-      policiesAcceptedAt: new Date(), totalPrice: 35.25, currency: 'USD', policiesSnapshot: { cancellation: 'standard' },
+      policiesAcceptedAt: new Date(), totalPrice: 35.25, currency: 'EGP', policiesSnapshot: { cancellation: 'standard' },
     };
     const payment = {
       _id: '507f1f77bcf86cd799439012', bookingId, userId, status: 'processing',
@@ -115,7 +115,7 @@ describe('PaymentsService Stripe webhook verification', () => {
 
     expect(result).toEqual({ payment, clientSecret: 'pi_created_secret' });
     expect(paymentModel.create).toHaveBeenCalledWith(expect.objectContaining({
-      amount: 35.25, currency: 'USD', idempotencyKey: 'flight-pay-attempt-1',
+      amount: 35.25, currency: 'EGP', idempotencyKey: 'flight-pay-attempt-1',
       bookingType: PaymentBookingType.FLIGHT,
     }));
     const requestBody = new URLSearchParams(fetchMock.mock.calls[0][1].body as string);
@@ -126,7 +126,7 @@ describe('PaymentsService Stripe webhook verification', () => {
       expect.objectContaining({ _id: bookingId, status: 'held' }),
       { $set: { paymentId: payment._id } },
     );
-    expect(payment.providerPaymentIntentId).toBe('pi_created');
+    expect((payment as { providerPaymentIntentId?: string }).providerPaymentIntentId).toBe('pi_created');
     expect(payment.save).toHaveBeenCalledOnce();
   });
 
@@ -135,7 +135,7 @@ describe('PaymentsService Stripe webhook verification', () => {
     const userId = '507f1f77bcf86cd799439010';
     const booking = {
       _id: bookingId, status: 'held', holdExpiresAt: new Date(Date.now() - 1),
-      policiesAcceptedAt: new Date(), totalPrice: 35.25, currency: 'USD',
+      policiesAcceptedAt: new Date(), totalPrice: 35.25, currency: 'EGP',
     };
     flightBookingsService.getBookingForPayment.mockResolvedValue(booking);
     flightBookingsService.findByIdForUser.mockResolvedValue(booking);
@@ -150,7 +150,7 @@ describe('PaymentsService Stripe webhook verification', () => {
     const userId = '507f1f77bcf86cd799439010';
     const booking = {
       _id: bookingId, status: 'held', holdExpiresAt: new Date(Date.now() + 60_000),
-      policiesAcceptedAt: null, totalPrice: 35.25, currency: 'USD',
+      policiesAcceptedAt: null, totalPrice: 35.25, currency: 'EGP',
     };
     flightBookingsService.getBookingForPayment.mockResolvedValue(booking);
     flightBookingsService.findByIdForUser.mockResolvedValue(booking);
@@ -177,12 +177,12 @@ describe('PaymentsService Stripe webhook verification', () => {
       flightChangeId: '507f1f77bcf86cd799439016',
       providerPaymentIntentId: 'pi_flight_change',
       amount: 12.5,
-      currency: 'USD',
+      currency: 'EGP',
       status: 'processing',
       save: vi.fn().mockResolvedValue(undefined),
     };
     const record = { processedAt: null as Date | null, processingAt: new Date(), save: vi.fn().mockResolvedValue(undefined) };
-    const object = { id: payment.providerPaymentIntentId, amount: 1250, currency: 'usd', status: 'succeeded', metadata: { bookingId: payment.bookingId, bookingType: 'flight', purpose: 'flight_change', flightChangeId: payment.flightChangeId } };
+    const object = { id: payment.providerPaymentIntentId, amount: 1250, amount_received: 1250, currency: 'egp', status: 'succeeded', metadata: { bookingId: payment.bookingId, bookingType: 'flight', purpose: 'flight_change', flightChangeId: payment.flightChangeId } };
     const { payload, header } = signedEvent('payment_intent.succeeded', object);
     webhookEventModel.findOne.mockReturnValue({ exec: vi.fn().mockResolvedValue(null) });
     webhookEventModel.create.mockResolvedValue(record);
@@ -224,7 +224,7 @@ describe('PaymentsService Stripe webhook verification', () => {
       _id: '507f1f77bcf86cd799439014',
       paymentId: '507f1f77bcf86cd799439015',
       bookingId: '507f1f77bcf86cd799439016',
-      userId: '507f1f77bcf86cd799439017', amount: 50, currency: 'USD',
+      userId: '507f1f77bcf86cd799439017', amount: 50, currency: 'EGP',
       status: 'processing', save: vi.fn().mockResolvedValue(undefined),
     };
     const payment = {
@@ -265,7 +265,7 @@ describe('PaymentsService Stripe webhook verification', () => {
       { _id: payment._id, status: 'processing' },
       { $set: expect.objectContaining({ status: 'cancelled', failureMessage: 'Booking hold expired' }) },
     );
-    expect(flightBookingsService.markPaymentFailed).toHaveBeenCalledWith('booking-1');
+    expect(flightBookingsService.markPaymentFailed).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 

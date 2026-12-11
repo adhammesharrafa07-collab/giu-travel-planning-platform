@@ -52,13 +52,13 @@ describe('RefundsService confirmed-flight change adjustment', () => {
     const payment = {
       _id: '507f1f77bcf86cd799439012', bookingId, userId,
       bookingType: PaymentBookingType.FLIGHT, providerPaymentIntentId: 'pi_original',
-      amount: 100, currency: 'USD', status: PaymentStatus.SUCCEEDED,
+      amount: 100, currency: 'EGP', status: PaymentStatus.SUCCEEDED,
       save: vi.fn().mockResolvedValue(undefined),
     };
-    const booking = { _id: bookingId, userId, status: 'confirmed', currency: 'USD', policiesSnapshot: {} };
+    const booking = { _id: bookingId, userId, status: 'confirmed', currency: 'EGP', policiesSnapshot: {} };
     const refund = {
       _id: '507f1f77bcf86cd799439013', paymentId: payment._id,
-      status: 'processing', amount: 20, currency: 'USD', reason: 'flight_change:change-1',
+      status: 'processing', amount: 20, currency: 'EGP', reason: 'flight_change:change-1',
       providerRefundId: null, save: vi.fn().mockResolvedValue(undefined),
     };
     bookingModel.findOne.mockReturnValue(query(booking));
@@ -95,7 +95,7 @@ describe('RefundsService confirmed-flight change adjustment', () => {
   it('rejects refunding a booking that is not confirmed and paid', async () => {
     bookingModel.findOne.mockReturnValue(query({
       _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439010',
-      status: 'held', paymentId: null, legs: [], currency: 'USD',
+      status: 'held', paymentId: null, legs: [], currency: 'EGP',
     }));
 
     await expect(service.requestForBooking(
@@ -107,7 +107,7 @@ describe('RefundsService confirmed-flight change adjustment', () => {
   it('blocks cancellation when any flight leg has already departed', async () => {
     bookingModel.findOne.mockReturnValue(query({
       _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439010',
-      status: 'confirmed', paymentId: '507f1f77bcf86cd799439012', currency: 'USD',
+      status: 'confirmed', paymentId: '507f1f77bcf86cd799439012', currency: 'EGP',
       legs: [{ flightId: '507f1f77bcf86cd799439013' }],
     }));
     flights.findById.mockResolvedValue({ departureTime: new Date(Date.now() - 60_000) });
@@ -124,16 +124,16 @@ describe('RefundsService confirmed-flight change adjustment', () => {
     const userId = '507f1f77bcf86cd799439010';
     const payment = {
       _id: '507f1f77bcf86cd799439012', bookingId, userId,
-      providerPaymentIntentId: 'pi_full_refund', amount: 42.5, currency: 'USD',
+      providerPaymentIntentId: 'pi_full_refund', amount: 42.5, currency: 'EGP',
       status: PaymentStatus.SUCCEEDED, save: vi.fn().mockResolvedValue(undefined),
     };
     const booking = {
       _id: bookingId, userId, paymentId: payment._id,
-      status: 'confirmed', currency: 'USD', legs: [], policiesSnapshot: { cancellation: 'full' },
+      status: 'confirmed', currency: 'EGP', legs: [], policiesSnapshot: { cancellation: 'full' },
     };
     const refund = {
       _id: '507f1f77bcf86cd799439013', paymentId: payment._id, bookingId, userId,
-      status: 'processing', amount: 42.5, currency: 'USD', save: vi.fn().mockResolvedValue(undefined),
+      status: 'processing', amount: 42.5, currency: 'EGP', save: vi.fn().mockResolvedValue(undefined),
     };
     bookingModel.findOne.mockReturnValue(query(booking));
     paymentModel.findOne.mockReturnValue(query(payment));
@@ -166,16 +166,16 @@ describe('RefundsService confirmed-flight change adjustment', () => {
     const userId = '507f1f77bcf86cd799439010';
     const payment = {
       _id: '507f1f77bcf86cd799439012', bookingId, userId,
-      providerPaymentIntentId: 'pi_failed_refund', amount: 42.5, currency: 'USD',
+      providerPaymentIntentId: 'pi_failed_refund', amount: 42.5, currency: 'EGP',
       status: PaymentStatus.SUCCEEDED,
     };
     const booking = {
       _id: bookingId, userId, paymentId: payment._id,
-      status: 'confirmed', currency: 'USD', legs: [], policiesSnapshot: {},
+      status: 'confirmed', currency: 'EGP', legs: [], policiesSnapshot: {},
     };
     const refund = {
       _id: '507f1f77bcf86cd799439013', paymentId: payment._id, bookingId, userId,
-      status: 'processing', amount: 42.5, currency: 'USD', save: vi.fn().mockResolvedValue(undefined),
+      status: 'processing', amount: 42.5, currency: 'EGP', save: vi.fn().mockResolvedValue(undefined),
     };
     bookingModel.findOne.mockReturnValue(query(booking));
     paymentModel.findOne.mockReturnValue(query(payment));
@@ -189,7 +189,7 @@ describe('RefundsService confirmed-flight change adjustment', () => {
     )).rejects.toThrow('Refund provider is unavailable');
 
     expect(refund.status).toBe('failed');
-    expect(refund.failureMessage).toBe('network unavailable');
+    expect((refund as { failureMessage?: string }).failureMessage).toBe('network unavailable');
     expect(refund.save).toHaveBeenCalledOnce();
     expect(flights.cancelConfirmedBookingAndReleaseSeats).not.toHaveBeenCalled();
     expect(payment.status).toBe(PaymentStatus.SUCCEEDED);

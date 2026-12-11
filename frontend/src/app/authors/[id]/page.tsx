@@ -10,17 +10,19 @@ import { CommunityAuthorClient } from "@/components/community-author-client";
 import { AuthorItineraries } from "@/components/author-itineraries";
 
 export const revalidate = 60;
+export function generateStaticParams() { return []; }
 type Props = { params: Promise<{ id: string }> };
-type PageProps = Props & { searchParams: Promise<{ page?: string }> };
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { id } = await params; const result = await loadCommunityAuthor(id);
+  const [id, , revision] = (await params).id.split("~"); const result = await loadCommunityAuthor(id, 1, 10, revision);
   return result ? { title: `${result.author.name} — travel notes`, description: `Published travel stories by ${result.author.name}.` } : { title: demoMode ? "Traveler — travel notes" : "Traveler not found", description: demoMode ? "Published travel stories from the community." : undefined };
 }
-export default async function AuthorPage({ params, searchParams }: PageProps) {
-  const [{ id }, query] = await Promise.all([params, searchParams]);
-  const parsedPage = Number(query.page ?? 1);
+export default async function AuthorPage({ params }: Props) {
+  const [id, pageNumber, revision] = (await params).id.split("~");
+  if (!demoMode && !/^[a-f0-9]{24}$/i.test(id)) notFound();
+  const parsedPage = Number(pageNumber ?? 1);
   const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-  const result = await loadCommunityAuthor(id, page, 10);
+  const result = await loadCommunityAuthor(id, page, 10, revision);
   if (!result && demoMode) return <CommunityShell><CommunityAuthorClient authorId={id} /></CommunityShell>;
   if (!result) notFound();
   const { author, posts } = result;

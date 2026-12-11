@@ -2,6 +2,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -121,6 +122,15 @@ export class AirlinesController {
     );
 
     return this.airlinesService.updateCancellationPolicy(id, dto, user.sub);
+  }
+
+  @Delete(':id/logo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.AIRLINE_MODERATOR)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Remove the current airline logo' })
+  removeLogo(@Param('id') id: string, @CurrentUser() user: { sub: string; role: string }) {
+    return this.airlinesService.removeLogo(id, user.sub, user.role);
   }
 
   @Put(':id/logo')

@@ -56,7 +56,7 @@ describe('FlightBookingsService', () => {
     const toArray = vi.fn().mockResolvedValue([{ seatNumber: '1a' }, { seatNumber: '2B' }]);
     const find = vi.fn().mockReturnValue({ toArray });
     const collection = vi.fn().mockReturnValue({ find });
-    bookingModel.db = { collection };
+    (bookingModel as unknown as { db: unknown }).db = { collection };
     flightsService.findById.mockResolvedValue({ _id: flightId });
 
     await expect(service.getReservedSeats(flightId)).resolves.toEqual({ flightId, reservedSeats: ['1A', '2B'] });
@@ -70,7 +70,7 @@ describe('FlightBookingsService', () => {
     const oldFlightId = '507f1f77bcf86cd799439012';
     const newFlightId = '507f1f77bcf86cd799439013';
     const booking = {
-      _id: bookingId, userId, status: 'confirmed', currency: 'USD', totalPrice: 240,
+      _id: bookingId, userId, status: 'confirmed', currency: 'EGP', totalPrice: 240,
       legs: [{ flightId: oldFlightId, cabinClass: 'economy', seatCount: 1, unitPrice: 200, baggageFee: 40 }],
       passengers: [{ passengerType: 'adult', extraBagWeightsKg: [10] }],
     };
@@ -80,14 +80,14 @@ describe('FlightBookingsService', () => {
     const replacementFlight = {
       _id: newFlightId, status: 'scheduled', departureTime: new Date(Date.now() + 172_800_000),
       originAirportId: airportA, destinationAirportId: airportB, airlineId: { baggagePolicy: { extraBagPrice: 40, maxExtraBagsPerPassenger: 1 } },
-      cabins: [{ class: 'economy', availableSeats: 2, currency: 'USD', price: 250, maxWeightKgPerBag: 20 }],
+      cabins: [{ class: 'economy', availableSeats: 2, currency: 'EGP', price: 250, maxWeightKgPerBag: 20 }],
     };
     bookingModel.find.mockReturnValueOnce(query([]));
     bookingModel.findOne.mockReturnValueOnce(query(booking));
     flightsService.findById.mockResolvedValueOnce(currentFlight).mockResolvedValueOnce(replacementFlight);
 
     await expect(service.quoteConfirmedFlightChange(bookingId, userId, 0, newFlightId)).resolves.toMatchObject({
-      oldTotal: 240, newTotal: 290, difference: 50, currency: 'USD', cabin: { class: 'economy' },
+      oldTotal: 240, newTotal: 290, difference: 50, currency: 'EGP', cabin: { class: 'economy' },
     });
   });
 
@@ -101,19 +101,19 @@ describe('FlightBookingsService', () => {
     const change = {
       _id: changeId, bookingId, userId, legIndex: 0, status: FlightChangeStatus.AWAITING_PAYMENT,
       expiresAt: new Date(Date.now() + 60_000),
-      previousLeg: { flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'USD' },
-      replacementLeg: { flightId: replacementFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 120, baggageFee: 0, currency: 'USD' },
+      previousLeg: { flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'EGP' },
+      replacementLeg: { flightId: replacementFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 120, baggageFee: 0, currency: 'EGP' },
       newTotal: 240, difference: 40, save: vi.fn().mockResolvedValue(undefined),
     };
     const booking = {
       _id: bookingId, userId, status: 'confirmed', totalPrice: 200,
-      legs: [{ flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'USD' }],
+      legs: [{ flightId: oldFlightId, cabinClass: 'economy', seatCount: 2, unitPrice: 100, baggageFee: 0, currency: 'EGP' }],
       selectedSeats: [{ flightId: oldFlightId, seatNumber: '1A' }],
     };
     const updated = { ...booking, totalPrice: 240, legs: [{ ...change.replacementLeg }] };
     const deleteMany = vi.fn().mockResolvedValue({ deletedCount: 2 });
     (service as unknown as { auditLogsService: { log: () => Promise<void> } }).auditLogsService = { log: vi.fn().mockResolvedValue(undefined) };
-    bookingModel.db = { collection: vi.fn().mockReturnValue({ deleteMany }) };
+    (bookingModel as unknown as { db: unknown }).db = { collection: vi.fn().mockReturnValue({ deleteMany }) };
     flightChangeModel.findById.mockReturnValue(query(change));
     bookingModel.findOne.mockReturnValue(query(booking));
     bookingModel.findOneAndUpdate = vi.fn().mockReturnValue(query(updated));
@@ -230,7 +230,7 @@ describe('FlightBookingsService', () => {
   it('returns a policy-based refund quote for upcoming confirmed flights', async () => {
     const booking = {
       _id: '507f1f77bcf86cd799439011', userId: '507f1f77bcf86cd799439013',
-      status: 'confirmed', currency: 'USD',
+      status: 'confirmed', currency: 'EGP',
       legs: [{ flightId: '507f1f77bcf86cd799439012', cabinClass: 'economy', seatCount: 1 }],
     };
     bookingModel.find.mockReturnValue(query([]));
@@ -239,7 +239,7 @@ describe('FlightBookingsService', () => {
     refundsService.calculateRefundForBooking.mockResolvedValue(45.75);
 
     await expect(service.calculateRefundForUser(booking._id, booking.userId)).resolves.toEqual({
-      bookingId: booking._id, amount: 45.75, currency: 'USD',
+      bookingId: booking._id, amount: 45.75, currency: 'EGP',
     });
   });
 

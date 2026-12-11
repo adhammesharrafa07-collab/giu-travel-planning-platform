@@ -57,11 +57,11 @@ export class SearchHotelsDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   maxPrice?: number;
-  @ApiPropertyOptional({ minimum: 0, maximum: 5 })
+  @ApiPropertyOptional({ minimum: 1, maximum: 5, description: 'HTL-12: minimum average of visible guest ratings' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @Min(0)
+  @Min(1)
   @Max(5)
   minRating?: number;
   @ApiPropertyOptional({ minimum: 1, maximum: 5 })

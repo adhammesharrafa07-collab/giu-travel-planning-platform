@@ -17,7 +17,7 @@ export function FlightRoute({ flight }: { flight: Flight }) {
 
 export function CabinDetails({ cabin }: { cabin: Cabin }) {
   return <><strong>{label(cabin.class)} · {money(cabin.price, cabin.currency)}</strong>
-    <span>{cabin.availableSeats} seats available · {cabin.freeBaggageCount} included bags{cabin.maxWeightKgPerBag ? ` (up to ${cabin.maxWeightKgPerBag} kg each)` : ''}</span></>;
+    <span>{cabin.availableSeats} {cabin.availableSeats === 1 ? 'seat' : 'seats'} available · {cabin.freeBaggageCount} included {cabin.freeBaggageCount === 1 ? 'bag' : 'bags'}{cabin.maxWeightKgPerBag ? ` (up to ${cabin.maxWeightKgPerBag} kg each)` : ''}</span></>;
 }
 
 export function Policies({ terms }: { terms: Terms }) {
@@ -25,7 +25,7 @@ export function Policies({ terms }: { terms: Terms }) {
   const rules = terms.cancellationPolicy?.rules ?? [];
   return <dl className="flight-policy">
     <dt>Baggage</dt>
-    <dd>{baggage ? <>Carry-on allowance {baggage.carryOnAllowanceKg} kg and checked allowance {baggage.checkedBaggageAllowanceKg} kg. Up to {baggage.maxExtraBagsPerPassenger} extra bags per passenger at {money(baggage.extraBagPrice, baggage.currency)} each.</> : 'No extra baggage policy is configured.'}</dd>
+    <dd>{baggage ? <>Carry-on allowance {baggage.carryOnAllowanceKg} kg and checked allowance {baggage.checkedBaggageAllowanceKg} kg. Up to {baggage.maxExtraBagsPerPassenger} extra {baggage.maxExtraBagsPerPassenger === 1 ? 'bag' : 'bags'} per passenger at {money(baggage.extraBagPrice, baggage.currency)} each.</> : 'No extra baggage policy is configured.'}</dd>
     <dt>Cancellation</dt>
     <dd>{rules.length ? <ul>{[...rules].sort((a, b) => b.hoursBeforeDeparture - a.hoursBeforeDeparture).map((rule) =>
       <li key={rule.hoursBeforeDeparture}>{rule.refundPercentage}% refund at least {rule.hoursBeforeDeparture} hours before departure</li>)}</ul>

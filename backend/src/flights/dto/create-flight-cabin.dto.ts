@@ -9,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { CabinClass } from '../schemas/flight.schema.js';
+import { PLATFORM_CURRENCY } from '../../common/currency.js';
 
 export class CreateFlightCabinDto {
   @ApiProperty({ enum: CabinClass, example: CabinClass.ECONOMY })
@@ -35,8 +36,8 @@ export class CreateFlightCabinDto {
   @Min(0)
   maxWeightKgPerBag: number;
 
-  @ApiProperty({ example: 'USD', default: 'USD' })
+  @ApiProperty({ example: PLATFORM_CURRENCY, default: PLATFORM_CURRENCY })
   @IsOptional()
-  @IsIn(['USD'], { message: 'All prices must use the platform currency (USD)' })
-  currency = 'USD';
+  @IsIn([PLATFORM_CURRENCY], { message: `All prices must use the platform currency (${PLATFORM_CURRENCY})` })
+  currency = PLATFORM_CURRENCY;
 }

@@ -79,7 +79,9 @@ export class ExchangeRateService {
   private async retrieve(): Promise<RateSnapshot> {
     // Fetch one USD snapshot and cross-convert; this also works with plans that
     // do not allow switching the provider base currency.
-    const url = new URL('https://api.fxratesapi.com/latest');
+    // FXRATES_API_URL lets a demo point the call at an unreachable address to show the
+    // cached-rate fallback (ITN-18) without touching the API key.
+    const url = new URL(this.config.get<string>('FXRATES_API_URL') || 'https://api.fxratesapi.com/latest');
     const key = this.config.get<string>('FXRATES_API_KEY');
     if (key) url.searchParams.set('api_key', key);
     try {

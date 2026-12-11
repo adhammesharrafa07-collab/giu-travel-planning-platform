@@ -19,6 +19,7 @@ import {
   UserStatus,
 } from '../users/schemas/user.schema.js';
 import { MailService } from '../mail/mail.service.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
@@ -54,7 +55,7 @@ export class AuthService {
       password: hashedPassword,
       role: UserRole.TOURIST,
       phone: null,
-      preferredCurrency: 'USD',
+      preferredCurrency: PLATFORM_CURRENCY,
       termsAcceptedAt: new Date(),
       emailVerified: !verificationEnabled,
       emailVerificationTokenHash: verificationToken ? this.hashToken(verificationToken) : null,
@@ -154,7 +155,7 @@ export class AuthService {
         name: user.name,
         email: user.email,
         phone: user.phone ?? null,
-        preferredCurrency: user.preferredCurrency ?? 'USD',
+        preferredCurrency: user.preferredCurrency ?? PLATFORM_CURRENCY,
         role: user.role,
         assignedAirline: user.assignedAirline ?? null,
         assignedHotel: user.assignedHotel ?? null,
@@ -263,7 +264,7 @@ export class AuthService {
         role: user.role,
         status: user.status,
         phone: user.phone ?? null,
-        preferredCurrency: user.preferredCurrency ?? 'USD',
+        preferredCurrency: user.preferredCurrency ?? PLATFORM_CURRENCY,
         mustChangePassword: user.mustChangePassword ?? false,
         assignedAirline: user.assignedAirline?.toString() ?? null,
         assignedHotel: user.assignedHotel?.toString() ?? null,

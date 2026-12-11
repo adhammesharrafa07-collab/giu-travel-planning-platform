@@ -61,7 +61,7 @@ VS Code launch configurations run the isolated integration tests or local Swagge
 7. Add intercity transport: `{"fromDayId":"<day2>","toDayId":"<day3>","description":"Flight","amount":30,"currency":"USD"}`. Edit/delete entries using their child IDs.
 8. GET `budget-summary?currency=USD`. Inspect original amounts, per-entry rates, converted amounts, category/day totals, separate transport total, rate timestamps and overall total. Live rates vary.
 9. GET hotels using `dayId=<Cairo-day>`: destination and stay dates come from the consecutive city group. Optional filters reuse the hotel's search DTO.
-10. GET flights using `fromDayId=<day2>&toDayId=<day3>`: resolves CAI/DXB airport ObjectIds and uses day3's calendar date. Optional filters reuse flight search.
+10. GET flights using `originAirportId=<LHR id>` (optionally `tripType=round-trip`): the destination is an airport in the city of the first itinerary day, departure defaults to the first day date and, for round trips, the return defaults to the last day date. Optional filters reuse flight search.
 11. PATCH visibility to `public`. Public search/detail work without login. Log in as the second tourist and clone; it is a private copy with independent nested IDs and author attribution. Editing/deleting it leaves the source unchanged.
 12. As the second tourist, attempt direct reads/writes against the original owner's private endpoints: expect 403. As a guest, protected endpoints return 401. Private sources return 404 through public detail/clone.
 
@@ -85,7 +85,7 @@ Until those rules are available:
 - Days append; use the reorder endpoint to insert a day elsewhere. Reorder requires every current day exactly once.
 - Transport is a directed cost between an earlier and a later day in different cities. A city edit/reorder that would invalidate a stored route is rejected atomically; update/remove that route first. Deleting an endpoint day removes the route.
 - Hotel context requires `dayId` to avoid ambiguous multi-city selection. A consecutive city group includes one hotel night per itinerary day, with checkout on the next day after the final group day. The derived context is returned with results.
-- Flight context requires `fromDayId` and `toDayId`. Departure is the destination day date (the travel day). This endpoint reuses one-way intercity search; if multiple airports serve a city, select an airport belonging to that city. The underlying flight service handles airport time zones. General round-trip/inbound/outbound search remains available through Member 3's normal flight API.
+- Flight context (ITN-26) requires `originAirportId`, the traveler's chosen origin; the destination is the city of the first itinerary day (optionally pinned with `destinationAirportId` if that city has several airports). `departureDate`/`returnDate` default to the first/last itinerary day and can be overridden; origin equal to destination, a return before the outbound date, or an itinerary with no days returns 400. Results come from the normal flight search (FLT-11/12) with the derived context echoed back.
 - Both contextual searches are owner-only, including for public itineraries. Public viewing uses only explicit public routes. Filters, sorting and pagination delegate to Members 3/5 without rebuilding their logic.
 
 ## Errors and response contracts

@@ -8,6 +8,7 @@ import { calendarDate, cabinClasses, checkoutPath, isBookable, label, validParty
 import { CabinDetails, ErrorText, FlightRoute, Pager } from './ui';
 import { StripeCard, stripeConfigured } from './stripe-card';
 import { money } from './model';
+import { PLATFORM_CURRENCY } from '@/lib/currency';
 
 const numericFields = [['adults', 'Adults (12+)'], ['children', 'Children (2–11)'], ['infants', 'Infants (under 2)']] as const;
 
@@ -215,7 +216,7 @@ export function SearchScreen({ query }: { query: string }) {
         </>}
         {changeIntent?.clientSecret && changeIntent.payment && <>
           {!stripeConfigured && <p className="flight-error" role="alert">Stripe test payment setup is missing its publishable key.</p>}
-          <StripeCard key={changeIntent.payment._id} secret={changeIntent.clientSecret} amount={money(changeQuote?.difference ?? 0, changeQuote?.currency ?? 'USD')} disabled={changeBusy || !stripeConfigured} onVerification={verifyChangePayment} />
+          <StripeCard key={changeIntent.payment._id} secret={changeIntent.clientSecret} amount={money(changeQuote?.difference ?? 0, changeQuote?.currency ?? PLATFORM_CURRENCY)} disabled={changeBusy || !stripeConfigured} onVerification={verifyChangePayment} />
         </>}
         {changeIntent && !changeIntent.clientSecret && <>
           <p role="status">{changeIntent.refunds?.length

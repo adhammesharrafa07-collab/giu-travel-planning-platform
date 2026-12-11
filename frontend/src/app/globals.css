@@ -8,3 +8,20 @@
 /* GIU admin blush theme */
 :root{--ink:#382633;--muted:#817180;--line:#f0dfe8;--paper:#fff;--canvas:#fff7fa;--navy:#713d59;--blue:#b5537e;--blue-soft:#fbedf3;--green:#56836f;--green-soft:#edf6f0;--amber:#a66b39;--amber-soft:#fff4e9;--rose:#bd6078;--rose-soft:#fff0f3;--lilac:#8a6b9c;--shadow:0 10px 34px rgba(110,54,82,.09)}
 body{background:linear-gradient(145deg,#fff9fb 0%,#fff5f9 48%,#fff8f6 100%)}.sidebar,.topbar{background:#fffafd;border-color:#f0dfe8}.brand-mark{background:linear-gradient(145deg,#a34f78,#713d59);box-shadow:0 5px 14px rgba(163,79,120,.24)}.nav-item:hover{background:#fff2f7;color:#66354f}.nav-item.active{color:#8d3f66;background:#fce9f1}.nav-item.active .nav-icon,.link-button,.shortcut-list button:hover i{color:#aa4c76}.nav-count{background:#fce8ef;color:#a94770}.help-card{background:#fff5f8;border-color:#f3e2e9}.help-icon{background:#f8e5ee;color:#a34f78}.help-card a{color:#a34f78}.profile-card{background:#fffafd;border-color:#f0dfe8}.avatar{background:#f5e7ef;color:#824966}.mode-pill.demo{background:#fff4e6;color:#a47a3d}.icon-button:hover,.button-primary{color:#fff}.button-primary{background:linear-gradient(135deg,#a34f78,#713d59)}.button-primary:hover{background:#69364f}.button-secondary:hover{background:#fff5f8}.searchbox:focus-within,.filter-bar select:focus,.date-filter:focus-within{border-color:#d997b2;box-shadow:0 0 0 3px #fbedf3}.segmented button.selected{background:#fce9f1;color:#8d3f66}.segmented button.selected span{color:#8d3f66}.quick-panel .shortcut-icon.lilac{background:#f3eafa;color:#8a6b9c}.provider-card,.panel{border-color:#f0dfe8}.provider-logo.airline{background:#fbedf3;color:#a34f78}.type-chip.flight{background:#fbedf3;color:#984a70}.status.active,.status.confirmed,.status.resolved{background:#edf6f0;color:#56836f}.status.suspended,.status.deactivated,.status.failed,.status.dismissed{background:#fff0f3;color:#b1536f}.status.pending,.status.under-review,.status.held{background:#fff4e9;color:#a66b39}.stat-card.blue .stat-orbit,.stat-card.blue{border-color:#f0d9e5}.stat-card.blue{background:linear-gradient(135deg,#fff 40%,#fff1f6)}.stat-card.blue .stat-top i{background:#f8e2ec;color:#a34f78}.report-icon{background:#fff2e7;color:#ac7546}.toast{background:linear-gradient(120deg,#713d59,#8f4568);box-shadow:0 8px 30px rgba(110,54,82,.25)}.button-danger-soft{background:#fff0f3;color:#a34f68;border-color:#f5dbe3}.button-danger-soft:hover{background:#fce5ec}.notification-count{background:#bd6078}.access-panel{border-color:#f0dfe8}
+
+@media (max-width: 480px) {
+  .app-frame .notice-popover { right: 8px; max-width: calc(100vw - 16px); }
+  .app-frame .field-label, .app-frame .filter-bar input, .app-frame .filter-bar select { min-width: 0; max-width: 100%; }
+  .app-frame .confirm-modal { max-height: 90dvh; overflow-y: auto; }
+  .app-frame .modal-actions { flex-wrap: wrap; }
+}
+
+@media (max-width: 760px) {
+  .app-frame .provider-analytics .panel-heading { flex-direction: column; align-items: stretch; gap: 12px; }
+  .app-frame .provider-analytics .date-filter { flex: 1 1 150px; min-width: 0; }
+  .app-frame .provider-analytics .date-filter input { flex: 1; width: 0; }
+  .app-frame .sidebar .brand > span:last-child { display: none; }
+  .app-frame .sidebar .brand-mark { flex-shrink: 0; }
+  nav[aria-label="Provider workspace"] { flex-wrap: wrap; height: auto; max-width: 100%; }
+  nav[aria-label="Provider workspace"] button { min-height: 40px; }
+}

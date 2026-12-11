@@ -11,6 +11,8 @@ export type PostStatus = "draft" | "published";
 export type PostImage = { imageUrl: string; publicId: string | null };
 export type Post = {
   _id: string;
+  /** Set when a moderator hid the post (GEN-10); only its author and admins can still open it. */
+  isHidden?: boolean;
   title: string;
   content: string;
   excerpt?: string;

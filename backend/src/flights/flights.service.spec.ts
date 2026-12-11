@@ -94,7 +94,7 @@ describe('FlightsService', () => {
       destinationAirportId: DESTINATION_ID,
       departureTime: '2026-12-15T10:00:00+02:00',
       arrivalTime: '2026-12-15T14:00:00+04:00',
-      cabins: [{ class: 'economy', capacity: 10, price: 250, currency: 'USD' }],
+      cabins: [{ class: 'economy', capacity: 10, price: 250, currency: 'EGP' }],
     } as any, USER_ID);
 
     expect(result).toBe(created);

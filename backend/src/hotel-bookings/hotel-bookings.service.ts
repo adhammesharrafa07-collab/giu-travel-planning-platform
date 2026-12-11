@@ -6,7 +6,6 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -38,13 +37,15 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
     @InjectModel(Room.name) private rooms: Model<Room>,
     private hotels: HotelsService,
     private users: UsersService,
-    private config: ConfigService,
+    _config: ConfigService,
     @InjectConnection() private connection: Connection,
     private readonly notifications: NotificationsService,
     private readonly auditLogs: AuditLogsService,
   ) {}
 
   onModuleInit() {
+    // A shared-database smoke run must not advance unrelated reservations.
+    if (process.env.ISOLATED_SMOKE_RUN === 'true') return;
     this.lifecycleTimer = setInterval(() => {
       void this.sweepBookingLifecycle().catch((error: unknown) => {
         console.error('Unable to update hotel booking lifecycle:', error);
@@ -118,12 +119,7 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
     },
     ownerId: string,
   ) {
-    const configuredMinutes = this.config.get<string>('HOTEL_BOOKING_HOLD_MINUTES');
-    const holdDurationMs = configuredMinutes === undefined
-      ? FLIGHT_HOLD_DURATION_MS
-      : Number(configuredMinutes) * 60_000;
-    if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0)
-      throw new ServiceUnavailableException('Hotel booking hold duration is invalid');
+    const holdDurationMs = FLIGHT_HOLD_DURATION_MS;
     if (!dto.policyAccepted)
       throw new BadRequestException(
         'Hotel cancellation policy must be accepted',
@@ -199,6 +195,9 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
               cancellationPolicySnapshot: {
                 description: hotel.policies?.cancellationPolicy ?? '',
                 rules: hotel.policies?.cancellationRules ?? [],
+                // PAY-02/HTL-09: check-in/out times are part of the accepted policy.
+                checkInTime: hotel.checkInTime ?? null,
+                checkOutTime: hotel.checkOutTime ?? null,
               },
               status: HotelBookingStatus.HELD,
               holdExpiresAt,
@@ -305,63 +304,8 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
     if (!booking) throw new NotFoundException('Active hotel booking hold not found');
     return this.getPoliciesForUser(id, ownerId);
   }
-  async markPaymentFailed(id: string) {
-    const bookingId = this.oid(id, 'booking');
-    const session = await this.connection.startSession();
-    try {
-      await session.withTransaction(async () => {
-        const result = await this.bookings.updateOne(
-          { _id: bookingId, status: HotelBookingStatus.HELD },
-          { $set: { status: HotelBookingStatus.FAILED } },
-          { session },
-        ).exec();
-        if (!result.modifiedCount) return;
-        await this.locks.deleteMany({ bookingId }, { session }).exec();
-      });
-    } finally {
-      await session.endSession();
-    }
-  }
-  async reholdFailedBookingForRetry(id: string, ownerId: string) {
-    const booking = await this.bookings.findOne({
-      _id: this.oid(id, 'booking'),
-      ownerId: this.oid(ownerId, 'user'),
-      status: HotelBookingStatus.FAILED,
-    }).exec();
-    if (!booking) throw new NotFoundException('Failed hotel booking not found');
-    if (booking.checkIn <= new Date()) throw new ConflictException('The hotel stay has already started');
-    const configuredMinutes = this.config.get<string>('HOTEL_BOOKING_HOLD_MINUTES');
-    const holdDurationMs = configuredMinutes === undefined
-      ? FLIGHT_HOLD_DURATION_MS
-      : Number(configuredMinutes) * 60_000;
-    if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0)
-      throw new BadRequestException('Hotel booking hold duration is invalid');
-    const holdExpiresAt = new Date(Date.now() + holdDurationMs);
-    const session = await this.connection.startSession();
-    try {
-      await session.withTransaction(async () => {
-        const result = await this.bookings.updateOne(
-          { _id: booking._id, ownerId: booking.ownerId, status: HotelBookingStatus.FAILED },
-          { $set: { status: HotelBookingStatus.HELD, holdExpiresAt } },
-          { session },
-        ).exec();
-        if (!result.modifiedCount) throw new ConflictException('Hotel booking state changed');
-        const locks = [];
-        for (const room of booking.rooms)
-          for (let time = booking.checkIn.getTime(); time < booking.checkOut.getTime(); time += 86_400_000)
-            locks.push({ roomId: room.roomId, date: new Date(time), bookingId: booking._id, holdExpiresAt });
-        await this.locks.insertMany(locks, { ordered: true, session });
-      });
-    } catch (error: any) {
-      if (error?.code === 11000) throw new ConflictException('A selected room is no longer available');
-      throw error;
-    } finally {
-      await session.endSession();
-    }
-    return this.bookings.findById(booking._id).exec();
-  }
   async findOne(id: string, user: { sub: string; role: string }) {
-    await this.expire();
+    await this.sweepBookingLifecycle();
     const b = await this.bookings.findById(this.oid(id, 'booking')).exec();
     if (!b) throw new NotFoundException('Hotel booking not found');
     if (user.role === UserRole.TOURIST && String(b.ownerId) !== user.sub)
@@ -394,8 +338,8 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
             { _id: b._id, status: HotelBookingStatus.HELD },
             {
               $set: {
-                status: HotelBookingStatus.CANCELLED,
-                cancelledAt: new Date(),
+                status: HotelBookingStatus.EXPIRED,
+                holdExpiresAt: new Date(),
               },
             },
             { session: s },
@@ -412,13 +356,13 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
     }
     await this.notifications.notify(
       userId,
-      NotificationType.BOOKING_CANCELLED,
-      'Your hotel booking hold was cancelled and its rooms were released.',
+      NotificationType.BOOKING_EXPIRED,
+      'Your hotel booking hold ended and its rooms were released.',
       { bookingId: String(b._id), hotelId: String(b.hotelId) },
     );
     await this.auditLogs.log({
       actorId: userId,
-      action: 'hotel_booking_cancelled',
+      action: 'hotel_hold_released',
       targetType: 'hotel_booking',
       targetId: String(b._id),
       details: { status: 'held' },
@@ -436,6 +380,7 @@ export class HotelBookingsService implements OnModuleInit, OnModuleDestroy {
           .findOneAndUpdate(
             {
               _id: this.oid(id, 'booking'),
+              paymentId: this.oid(paymentId, 'payment'),
               status: HotelBookingStatus.HELD,
               holdExpiresAt: { $gt: new Date() },
             },

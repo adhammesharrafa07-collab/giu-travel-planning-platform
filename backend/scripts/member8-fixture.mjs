@@ -58,6 +58,8 @@ export async function createMember8Fixture({ logger = false, overrides, recordRe
       origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
       credentials: true,
     });
+    const { checkOrigin } = await import('../dist/common/check-origin.js');
+    app.use(checkOrigin);
     const document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder()

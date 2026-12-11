@@ -56,6 +56,7 @@ export type Flight = {
   }[];
 };
 export type HotelRoom = {
+  bookableRanges?: { start: string; end: string }[];
   id?: string;
   _id?: string;
   roomName: string;
@@ -127,7 +128,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     });
   } catch {
     throw new Error(
-      `Cannot reach the API at ${base}. Start the NestJS service or switch NEXT_PUBLIC_API_MODE to demo.`,
+      `Cannot reach the API at ${base}. Check your connection and try again.`,
     );
   }
   const payload = await response.json().catch(() => null);
@@ -150,6 +151,20 @@ const items = <T>(data: unknown): T[] =>
     : ((data as { items?: T[]; data?: T[] } | null)?.items ??
       (data as { data?: T[] } | null)?.data ??
       []);
+// The dashboard paginates locally after joining records with inventory.
+async function providerRows<T>(path: string) {
+  const rows: T[] = [];
+  const separator = path.includes("?") ? "&" : "?";
+  for (let page = 1; ; page++) {
+    const result = await request<{ pagination?: { totalPages: number } }>(
+      path + separator + "page=" + page + "&limit=10",
+    );
+    const batch = items<T>(result);
+    rows.push(...batch);
+    if (!batch.length || page >= (result.pagination?.totalPages ?? 1)) return rows;
+  }
+}
+
 const demoAirline: ProviderAirline = {
   id: "demo-airline",
   name: "Nile Air",
@@ -312,6 +327,13 @@ export const providerDashboardApi = {
           method: "PATCH",
           body: JSON.stringify(body),
         }),
+  removeLogo: async (id: string) => {
+    if (demoMode) {
+      demoAirline.logo = "";
+      return { ...demoAirline };
+    }
+    return request<ProviderAirline>('/airlines/' + id + '/logo', { method: 'DELETE' });
+  },
   uploadLogo: async (id: string, file: File) => {
     validateImage(file);
     if (demoMode) {
@@ -350,9 +372,7 @@ export const providerDashboardApi = {
   flights: async (airlineId: string) =>
     demoMode
       ? demoFlights
-      : items<Flight>(
-          await request(`/flights/airline/${airlineId}?page=1&limit=100`),
-        ),
+      : providerRows<Flight>(`/flights/airline/${airlineId}`),
   createFlight: async (body: Record<string, unknown>) => {
     if (demoMode) {
       const flight = {
@@ -498,7 +518,7 @@ export const providerDashboardApi = {
   rooms: async (id: string) =>
     demoMode
       ? demoRooms
-      : items<HotelRoom>(await request(`/hotels/${id}/rooms`)),
+      : providerRows<HotelRoom>(`/hotels/${id}/rooms`),
   createRoom: async (id: string, body: Record<string, unknown>) => {
     if (demoMode) {
       const room = {
@@ -563,11 +583,7 @@ export const providerDashboardApi = {
           }
           return days;
         })
-      : items<CalendarSlot>(
-          await request(
-            `/hotels/${id}/rooms/calendar?startDate=${start}&endDate=${end}&page=1&limit=100`,
-          ),
-        ),
+      : providerRows<CalendarSlot>(`/hotels/${id}/rooms/calendar?startDate=${start}&endDate=${end}`),
   hotelPolicy: (id: string, body: Record<string, unknown>) =>
     demoMode
       ? ((demoHotel.policies = body), Promise.resolve(body))
@@ -578,9 +594,7 @@ export const providerDashboardApi = {
   reservations: async (id: string) =>
     demoMode
       ? demoReservations
-      : items<HotelReservation>(
-          await request(`/hotels/${id}/reservations?page=1&limit=100`),
-        ),
+      : providerRows<HotelReservation>(`/hotels/${id}/reservations`),
 };
 export function validateImage(file: File) {
   if (!["image/jpeg", "image/png"].includes(file.type))

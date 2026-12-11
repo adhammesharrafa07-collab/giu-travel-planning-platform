@@ -28,6 +28,7 @@ import { CreateHotelDto } from '../hotels/dto/create-hotel.dto.js';
 import { PostsService } from '../posts/posts.service.js';
 import { Airline } from '../airlines/schemas/airline.schema.js';
 import { Hotel } from '../hotels/schemas/hotel.schema.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -401,18 +402,18 @@ export class AdminService {
       db.collection('flightbookings').countDocuments({}),
       db.collection('hotelbookings').countDocuments({}),
       db.collection('payments').aggregate([
-        { $match: { status: 'succeeded', currency: 'USD' } },
-        { $group: { _id: null, totalRevenueUsd: { $sum: '$amount' }, successfulPayments: { $sum: 1 } } },
+        { $match: { status: 'succeeded', currency: PLATFORM_CURRENCY } },
+        { $group: { _id: null, totalRevenue: { $sum: '$amount' }, successfulPayments: { $sum: 1 } } },
       ]).toArray(),
     ]);
-    const revenue = paymentTotals[0] ?? { totalRevenueUsd: 0, successfulPayments: 0 };
+    const revenue = paymentTotals[0] ?? { totalRevenue: 0, successfulPayments: 0 };
     return {
       accounts: users,
       providers: { airlines, hotels },
       flights,
       community: { posts, reviews },
       bookings: { flights: flightBookings, hotels: hotelBookings, total: flightBookings + hotelBookings },
-      payments: { successful: revenue.successfulPayments, revenueUsd: revenue.totalRevenueUsd },
+      payments: { successful: revenue.successfulPayments, revenue: revenue.totalRevenue, currency: PLATFORM_CURRENCY },
       generatedAt: new Date().toISOString(),
     };
   }
@@ -429,7 +430,7 @@ export class AdminService {
       const rows = type === 'hotel'
         ? await this.connection.collection('hotelbookings').aggregate([
           { $match: { ...dateFilter, status: { $in: ['confirmed', 'completed'] } } },
-          { $group: { _id: { providerId: '$hotelId', currency: { $ifNull: ['$currency', 'USD'] } }, bookingCount: { $sum: 1 }, grossRevenue: { $sum: '$quotedTotal' } } },
+          { $group: { _id: { providerId: '$hotelId', currency: { $ifNull: ['$currency', PLATFORM_CURRENCY] } }, bookingCount: { $sum: 1 }, grossRevenue: { $sum: '$quotedTotal' } } },
         ]).toArray()
         : await this.connection.collection('flightbookings').aggregate([
           { $match: { ...dateFilter, status: { $in: ['confirmed', 'completed'] } } },
@@ -445,7 +446,7 @@ export class AdminService {
           } },
           { $lookup: { from: 'flights', localField: 'legs.flightId', foreignField: '_id', as: 'flight' } },
           { $unwind: '$flight' },
-          { $group: { _id: { providerId: '$flight.airlineId', currency: { $ifNull: ['$currency', 'USD'] } }, bookingIds: { $addToSet: '$_id' }, grossRevenue: { $sum: '$legGross' } } },
+          { $group: { _id: { providerId: '$flight.airlineId', currency: { $ifNull: ['$currency', PLATFORM_CURRENCY] } }, bookingIds: { $addToSet: '$_id' }, grossRevenue: { $sum: '$legGross' } } },
           { $project: { _id: 1, bookingCount: { $size: '$bookingIds' }, grossRevenue: 1 } },
         ]).toArray();
       const metricMap = new Map<string, { bookingCount: number; grossRevenueByCurrency: Record<string, number> }>();
@@ -454,7 +455,7 @@ export class AdminService {
         if (!providerId) continue;
         const metric = metricMap.get(providerId) ?? { bookingCount: 0, grossRevenueByCurrency: {} };
         metric.bookingCount += Number(row.bookingCount ?? 0);
-        const currency = String(row._id?.currency ?? 'USD').toUpperCase();
+        const currency = String(row._id?.currency ?? PLATFORM_CURRENCY).toUpperCase();
         metric.grossRevenueByCurrency[currency] = (metric.grossRevenueByCurrency[currency] ?? 0) + Number(row.grossRevenue ?? 0);
         metricMap.set(providerId, metric);
       }

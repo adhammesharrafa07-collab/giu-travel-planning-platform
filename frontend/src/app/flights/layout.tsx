@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { FlightNavigation } from './flight-navigation';
 import './flights.css';
 
 export const metadata: Metadata = {
@@ -8,11 +7,14 @@ export const metadata: Metadata = {
   description: 'Compare scheduled flights and manage your GIU Travel flight bookings.',
 };
 
+// Brand, account menu and sign-in/out are provided by the shared SiteHeader in the root layout.
 export default function FlightsLayout({ children }: { children: React.ReactNode }) {
   return <div className="flight-area">
     <header className="flight-header">
-      <Link href="/flights" className="flight-brand">GIU Travel</Link>
-      <FlightNavigation />
+      <nav className="gt-section-nav" aria-label="Flights">
+        <Link href="/flights">Search flights</Link>
+        <Link href="/flights/bookings">My flights</Link>
+      </nav>
     </header>
     <main className="flight-main">{children}</main>
   </div>;

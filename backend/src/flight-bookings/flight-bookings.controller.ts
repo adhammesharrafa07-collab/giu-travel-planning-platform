@@ -5,6 +5,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -20,6 +21,19 @@ import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { ConfirmFlightCancellationDto } from './dto/confirm-flight-cancellation.dto.js';
 import { ChangeFlightDto } from './dto/change-flight.dto.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
+
+import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsArray, ValidateNested } from 'class-validator';
+import { FlightSeatSelectionDto } from './dto/flight-seat-selection.dto.js';
+
+class SeatUpdateDto {
+  @ApiProperty({ type: [FlightSeatSelectionDto], description: 'Full seat allocation across legs, or [] to clear' })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => FlightSeatSelectionDto)
+  selectedSeats!: FlightSeatSelectionDto[];
+}
 
 @ApiTags('Flight Bookings')
 @Controller('flight-bookings')
@@ -94,6 +108,17 @@ export class FlightBookingsController {
     return this.flightBookingsService.cancelConfirmedForUser(id, user.sub, dto.expectedRefundAmount);
   }
 
+  @Patch(':id/seat')
+  @ApiOperation({ summary: 'Replace seat assignments on an active hold' })
+  seats(@Param('id') id: string, @Body() dto: SeatUpdateDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.flightBookingsService.updateSeats(id, user.sub, dto.selectedSeats);
+  }
+
+  @Patch(':id/change-flight')
+  @ApiOperation({ summary: 'Change a flight leg on an unpaid held booking' })
+  patchFlight(@Param('id') id: string, @Body() dto: ChangeFlightDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.flightBookingsService.changeFlightForUser(id, user.sub, dto.legIndex, dto.flightId);
+  }
   @Post(':id/change-flight')
   @ApiOperation({ summary: 'Change a flight leg on an unpaid held booking' })
   changeFlight(@Param('id') id: string, @Body() dto: ChangeFlightDto, @CurrentUser() user: AuthenticatedUser) {

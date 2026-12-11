@@ -40,6 +40,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { FlightBookingsService } from '../flight-bookings/flight-bookings.service.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
 import { UserRole } from '../users/schemas/user.schema.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 function getLocalCalendarDate(date: Date, timeZone: string): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -79,6 +80,8 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit() {
+    // A shared-database smoke run must not advance unrelated reservations.
+    if (process.env.ISOLATED_SMOKE_RUN === 'true') return;
     await this.markDepartedFlights();
     this.departedTimer = setInterval(() => {
       void this.markDepartedFlights().catch((error: unknown) =>
@@ -898,7 +901,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       Object.assign({}, dto, {
         availableSeats: dto.capacity,
         heldSeats: 0,
-        currency: dto.currency ?? 'USD',
+        currency: dto.currency ?? PLATFORM_CURRENCY,
       }) as any,
     );
 
@@ -983,7 +986,7 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
     const newCapacity = dto.capacity ?? cabin.capacity;
     const newPrice = dto.price ?? cabin.price;
 
-    if (dto.currency !== undefined && dto.currency.toUpperCase() !== 'USD') {
+    if (dto.currency !== undefined && dto.currency.toUpperCase() !== PLATFORM_CURRENCY) {
       throw new BadRequestException(
         'All prices must use the platform currency (USD)',
       );

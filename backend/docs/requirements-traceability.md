@@ -1,5 +1,7 @@
 # Mandatory requirements traceability
 
+> **Current status (2026-12-11):** the final criterion-by-criterion audit, with real-service and browser test evidence, is in [docs/final-audit/REQUIREMENTS_AUDIT.md](../../docs/final-audit/REQUIREMENTS_AUDIT.md). It supersedes the historical statuses below where they differ.
+
 Detailed backend criterion audit date: 2026-11-20. Sources: `Final_ SP1_Reviewed_Requirements.xlsx` (`Mandatory`, 104 rows) and `software project description (2).pdf`.
 **Scope Notice:** The detailed 2026-11-20 criterion notes below began as a backend-only assessment. The current 2026-12-10 verification includes the Next.js frontend and records the integrated UI review. Current release blockers are listed separately below.
 
@@ -142,7 +144,7 @@ The table below preserves the 2026-11-20 backend assessment. Its `Historical sta
 | ITN-20 | Set visibility to Public or Private. Public in shared search; Private removed immediately. | COMPLETE | `backend/src/itineraries/itineraries.service.ts`, `scripts/member8.test.mjs`. |
 | ITN-21 | Search public itineraries (keyword, duration, country/city); view read-only; clone as independent private itinerary with attribution. | COMPLETE | `backend/src/itineraries/itineraries.service.ts`, `scripts/member8.test.mjs`. |
 | ITN-25 | Contextual hotel search for city group dates reusing HTL-11. | COMPLETE | `backend/src/itineraries/itineraries.service.ts`, `scripts/member8.test.mjs`. |
-| ITN-26 | Contextual flight search from origin airport to city of first day reusing FLT-11/12. | COMPLETE | `backend/src/itineraries/itineraries.service.ts`, `scripts/member8.test.mjs`. |
+| ITN-26 | Contextual flight search from origin airport to city of first day reusing FLT-11/12. | COMPLETE | `backend/src/itineraries/itineraries.service.ts` (`GET /itineraries/:id/flights?originAirportId=…`; corrected 2026-12-11 from the former day-to-day semantics), `scripts/member8.test.mjs`, `scripts/real-e2e.mjs`. |
 | BLG-01 | Create post with title, body, optional tags, images; Draft or Publish. Published appear in author's blog and search. | COMPLETE | `backend/src/posts/posts.service.ts`, `scripts/member8.test.mjs`. |
 | BLG-02 | Browse paginated published posts filterable by tag; open post page with author, date, body, tags, images, likes, comments. Liking/commenting requires login. | COMPLETE | `backend/src/posts/posts.service.ts`, `scripts/member8.test.mjs`. |
 | BLG-03 | List user's own posts including drafts with title, status, date, like/comment counts. | COMPLETE | `backend/src/posts/posts.service.ts`, `scripts/member8.test.mjs`. |

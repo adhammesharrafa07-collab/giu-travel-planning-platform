@@ -1,6 +1,7 @@
 
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import { PLATFORM_CURRENCY } from '../../common/currency.js';
 
 export type UserDocument = HydratedDocument<User>;
 
@@ -47,7 +48,7 @@ export class User {
   @Prop({ type: String, trim: true, default: null })
   phone: string | null;
 
-  @Prop({ type: String, uppercase: true, default: 'USD' })
+  @Prop({ type: String, uppercase: true, default: PLATFORM_CURRENCY })
   preferredCurrency: string;
 
   @Prop({ type: Date, default: null })
