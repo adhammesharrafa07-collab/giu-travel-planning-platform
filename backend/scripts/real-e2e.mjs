@@ -165,7 +165,8 @@ await step('ACC-09 profile edit with validation; ACC-08 password change', async 
 
 await step('ACC-13 admin creates airline + hotel and their moderators; first login forces password change', async () => {
   const airports = await guest.expect(200, 'GET', '/airports');
-  assert.equal(airports.length, 8);
+  assert.equal(airports.length, 9); // official Mock Data: 8 airports + LXR (updated workbook)
+  assert.ok(airports.some((a) => a.code === 'LXR' && a.cityId === 'luxor'));
   ctx.airport = Object.fromEntries(airports.map((a) => [a.code, a._id]));
   ctx.airline = await admin.expect(201, 'POST', '/airlines', { name: 'E2E Air ' + run, code: letters() });
   ctx.hotel = await admin.expect(201, 'POST', '/hotels', { name: 'E2E Hotel ' + run, description: 'Real E2E property', cityId: 'cairo', address: '1 Nile St', starRating: 4, checkInTime: '14:00', checkOutTime: '11:00' });
@@ -212,7 +213,7 @@ await step('FLT-03/04 flight creation validation and cabins', async () => {
 });
 
 await step('FLT-11/12/15/17 one-way + round-trip search, cabin and price filters, sort, details, GEN-06 local times', async () => {
-  const q = new URLSearchParams({ originAirportId: ctx.airport.CAI, destinationAirportId: ctx.airport.DXB, departureDate: day(40), adults: '1' });
+  const q = new URLSearchParams({ originAirportId: ctx.airport.CAI, destinationAirportId: ctx.airport.DXB, departureDate: day(40), adults: '1', limit: '50' }); // earlier runs' flights share this route and date
   const one = await guest.expect(200, 'GET', '/flights/search?' + q);
   const list = one.outbound?.data ?? one.data ?? one.items ?? one;
   assert.ok(list.some((f) => f._id === ctx.out._id));
@@ -432,7 +433,7 @@ await step('HTL-01/03/04/06/09/10 hotel moderator manages hotel, rooms, ranges, 
 });
 
 await step('HTL-11/12/15 search by city with guests/rooms, filters, past/invalid dates; blocked room excluded', async () => {
-  const qs = (extra = {}) => new URLSearchParams({ destination: 'cairo', checkIn: day(30), checkOut: day(32), guests: '4', rooms: '2', ...extra });
+  const qs = (extra = {}) => new URLSearchParams({ destination: 'cairo', checkIn: day(30), checkOut: day(32), guests: '4', rooms: '2', limit: '50', ...extra }); // earlier runs' hotels share the city
   const res = await guest.expect(200, 'GET', '/hotels/search?' + qs());
   const hit = res.results.find((r) => r._id === ctx.hotel._id);
   assert.ok(hit, 'hotel found');
@@ -524,7 +525,7 @@ await step('ACC-15 provider deactivation hides hotel/airline from search, blocks
   assert.ok(modNotes.notifications.some((n) => /deactivat|suspend/i.test(n.type + n.title + n.message)));
   await admin.expect(200, 'PATCH', `/admin/providers/hotel/${ctx.hotel._id}/reactivate`);
   await admin.expect(200, 'PATCH', `/admin/providers/airline/${ctx.airline._id}/deactivate`);
-  const q = new URLSearchParams({ originAirportId: ctx.airport.CAI, destinationAirportId: ctx.airport.DXB, departureDate: day(40), adults: '1' });
+  const q = new URLSearchParams({ originAirportId: ctx.airport.CAI, destinationAirportId: ctx.airport.DXB, departureDate: day(40), adults: '1', limit: '50' }); // earlier runs' flights share this route and date
   assert.equal(((await guest.expect(200, 'GET', '/flights/search?' + q)).outbound?.data ?? []).some((f) => f._id === ctx.out._id), false);
   await admin.expect(200, 'PATCH', `/admin/providers/airline/${ctx.airline._id}/reactivate`);
 });
@@ -742,6 +743,7 @@ await step('HTL-23/24 (+HTL-26 bonus) review only after completed stay; one per 
   await deliver('payment_intent.succeeded', intent);
   assert.equal((await traveler.expect(200, 'GET', '/hotel-bookings/' + hold._id)).status, 'confirmed');
   await traveler.expect([400, 403, 409], 'POST', `/hotel-bookings/${hold._id}/review`, { rating: 4 });
+  { const dns = process.env.MONGODB_DNS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean); if (dns?.length) (await import('node:dns')).setServers(dns); }
   const { default: mongoose } = await import('mongoose');
   const conn = await mongoose.createConnection(process.env.MONGODB_URI).asPromise();
   try {

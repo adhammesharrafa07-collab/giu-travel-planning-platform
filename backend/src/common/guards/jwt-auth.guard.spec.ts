@@ -1,7 +1,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -125,6 +125,15 @@ describe('JwtAuthGuard', () => {
     await expect(guard.canActivate(context)).rejects.toThrow(
       UnauthorizedException,
     );
+  });
+
+  it('reports a database failure during the session check as 503, not as a sign-out', async () => {
+    jwtService.verifyAsync.mockResolvedValue(payload);
+    usersService.touchAuthSession.mockRejectedValue(new Error('querySrv EBADRESP'));
+
+    const { context } = createContext('valid-token');
+
+    await expect(guard.canActivate(context)).rejects.toThrow(ServiceUnavailableException);
   });
 
   it('requires temporary-password accounts to change it before protected actions', async () => {

@@ -42,9 +42,9 @@ for (const [role, paths] of Object.entries(routes)) {
       const onPageError = (e) => errors.push('pageerror: ' + e.message.slice(0, 200));
       const onResponse = (r) => {
         const u = r.url();
-        if (!u.includes(':3001/api') || r.status() < 400) return;
+        if (!u.includes('/api/') || u.startsWith(SITE) || r.status() < 400) return;
         const expected = role === 'guest' && r.status() === 401;
-        if (!expected) apiFailures.push(`${r.status()} ${r.request().method()} ${u.replace(/^.*:3001\/api/, '')}`);
+        if (!expected) apiFailures.push(`${r.status()} ${r.request().method()} ${u.replace(/^.*?\/api/, '')}`);
       };
       page.on('console', onConsole); page.on('pageerror', onPageError); page.on('response', onResponse);
       let status = 0;

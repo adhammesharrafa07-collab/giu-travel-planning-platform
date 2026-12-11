@@ -10,7 +10,7 @@ const eslintConfig = [
   ...compat.config({
     extends: ["eslint:recommended", "next/core-web-vitals", "next/typescript"],
   }),
-  { ignores: [".next/**", "out/**", "build/**", "next-env.d.ts"] },
+  { ignores: [".next/**", ".next-*/**", "out/**", "build/**", "next-env.d.ts"] },
 ];
 
 export default eslintConfig;

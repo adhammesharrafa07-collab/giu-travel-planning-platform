@@ -124,15 +124,19 @@ export async function createMember8Fixture({ logger = false, overrides, recordRe
     await connection
       .collection('airports')
       .insertMany(
-        airports.map((a) => ({
+        airports.map((a) => {
+          // Same rule as scripts/seed.mjs: Airports.csv may spell the city ID differently (LXR -> "Luxor").
+          const city = cities.find((c) => c.city_id.toLowerCase() === a.city_id.toLowerCase());
+          return {
           code: a.iata_code,
           name: a.name,
-          cityId: a.city_id,
+          cityId: city.city_id,
           countryCode: a.country_code,
-          city: cities.find((c) => c.city_id === a.city_id).name,
+          city: city.name,
           country: countries.find((c) => c.code === a.country_code).name,
           timeZone: a.time_zone,
-        })),
+          };
+        }),
       );
     return {
       app,

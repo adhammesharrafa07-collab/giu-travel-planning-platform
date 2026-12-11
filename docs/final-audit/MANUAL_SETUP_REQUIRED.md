@@ -48,7 +48,7 @@ Put the printed `whsec_…` into `STRIPE_WEBHOOK_SECRET`, restart the backend, p
 ## 5. Final evaluation
 
 - Run `npm run eval:seed -- --date <D> --confirm-db <database>` on the database you will demo (see README, "Final-evaluation seed"). This needs your approval for the shared database, because it writes data.
-- The official reference data has no Luxor/LXR. The Seed List needs it for F1, F2, H4, I1, I2 and I4. Import the official dataset that contains it (or set `EVAL_SECOND_CITY`/`EVAL_SECOND_AIRPORT` to the city the evaluator accepts) before seeding.
+- The updated official Mock Data workbook adds Luxor (`luxor`) and Luxor Airport (`LXR`). They are in `backend/data/reference/*.csv`; run `npm run seed` (or `--reference-only`) on the evaluation database before `eval:reset`. Do not set `EVAL_SECOND_CITY`/`EVAL_SECOND_AIRPORT`.
 - Right before the slot, sign U2 in, then run `npm run eval:reapply -- --confirm-db <database>`.
 - Keep open: the app, one signed-in browser per role, Swagger (/api/docs), the Stripe test dashboard, a database viewer, and `stripe listen`.
 

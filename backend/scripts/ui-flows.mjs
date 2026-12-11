@@ -8,13 +8,15 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import mongoose from 'mongoose';
+// Optional public resolvers for Atlas SRV lookups (same as the backend's MONGODB_DNS_SERVERS).
+{ const dns = process.env.MONGODB_DNS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean); if (dns?.length) (await import('node:dns')).setServers(dns); }
 
 if (!/audit|test|e2e/i.test(new URL(process.env.MONGODB_URI ?? 'mongodb://x/none').pathname)) throw new Error('ui-flows changes data: use an isolated database');
 const stripeKey = process.env.STRIPE_SECRET_KEY ?? '';
 if (!/^(sk|rk)_test_/.test(stripeKey)) throw new Error('Stripe TEST key required');
 const S = JSON.parse(readFileSync(process.env.UI_STATE, 'utf8'));
 const SITE = S.site;
-const API = 'http://localhost:3001/api';
+const API = (process.env.E2E_API ?? 'http://localhost:3001') + '/api';
 const SHOTS = process.env.UI_SHOTS ?? 'ui-flow-shots';
 mkdirSync(SHOTS, { recursive: true });
 const ONLY = process.env.UI_ONLY?.split(',');
@@ -59,7 +61,7 @@ async function as(role) {
   page.on('pageerror', (e) => page.__errors.push(e.message));
   page.__errors = [];
   page.__apiErrors = [];
-  page.on('response', (r) => { if (r.url().includes(':3001/api') && r.status() >= 500) page.__apiErrors.push(`${r.status()} ${r.request().method()} ${r.url().replace(/^.*\/api/, '')}`); });
+  page.on('response', (r) => { if (r.url().startsWith(API) && r.status() >= 500) page.__apiErrors.push(`${r.status()} ${r.request().method()} ${r.url().replace(/^.*\/api/, '')}`); });
   if (role !== 'guest') {
     const email = { traveler: S.traveler.email, second: S.second.email, admin: S.admin.email, airline: S.airlineMod.email, hotel: S.hotelMod.email }[role];
     await page.goto(SITE + '/login');

@@ -85,6 +85,13 @@ async function readCsv(filename, requiredColumns) {
   return records;
 }
 
+// The official datasets spell some city references differently from the city's own ID
+// (Airports.csv: LXR -> "Luxor", Cities.csv: "luxor"). Resolve them to the official city ID, ignoring case.
+function resolveCityReferences(cities, ...lists) {
+  const byLower = new Map(cities.map((city) => [city.city_id.toLowerCase(), city.city_id]));
+  for (const list of lists) for (const record of list) record.city_id = byLower.get(record.city_id.toLowerCase()) ?? record.city_id;
+}
+
 function ensureUnique(records, key, label) {
   const values = records.map((record) => record[key]);
   if (values.some((value) => !value) || new Set(values).size !== values.length) {
@@ -130,6 +137,7 @@ async function seedReferenceData() {
   const cities = await readCsv('Cities.csv', ['city_id', 'name', 'country_code']);
   const airports = await readCsv('Airports.csv', ['iata_code', 'name', 'city_id', 'country_code', 'time_zone']);
   const attractions = await readCsv('Attractions.csv', ['attraction_id', 'name', 'city_id']);
+  resolveCityReferences(cities, airports, attractions);
 
   ensureUnique(countries, 'code', 'Countries');
   ensureCountryCurrenciesSupported(countries);
@@ -250,6 +258,7 @@ async function seedReferenceDataDryRun() {
   const cities = await readCsv('Cities.csv', ['city_id', 'name', 'country_code']);
   const airports = await readCsv('Airports.csv', ['iata_code', 'name', 'city_id', 'country_code', 'time_zone']);
   const attractions = await readCsv('Attractions.csv', ['attraction_id', 'name', 'city_id']);
+  resolveCityReferences(cities, airports, attractions);
   ensureUnique(countries, 'code', 'Countries');
   ensureCountryCurrenciesSupported(countries);
   ensureUnique(cities, 'city_id', 'Cities');

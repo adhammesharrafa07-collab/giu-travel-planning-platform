@@ -72,18 +72,18 @@ Six criteria were **incorrect or broken at the start of this audit** and were fi
 | FLT-25 | COMPLETE AND VERIFIED | E2E grouped history; BR |
 | FLT-26 | COMPLETE AND VERIFIED | E2E refund quote, confirmed cancellation, real Stripe test refund |
 | FLT-29 | COMPLETE AND VERIFIED | E2E moderator bookings and CSV |
-| FLT-30 | IMPLEMENTED BUT UNVERIFIED | Departed timer and status rules have unit tests (UT); the time-based transition was not observed end to end |
+| FLT-30 | COMPLETE AND VERIFIED | UI flows: once the departure time passes, the backend timer marks the flight Departed, the airline dashboard shows it and search no longer lists it. Evaluation seed: F6 is Departed and FB6 is listed as Past |
 
 ### Hotels
 | ID | Status | Evidence / notes |
 | --- | --- | --- |
 | HTL-01 | COMPLETE AND VERIFIED | E2E |
-| HTL-02 | IMPLEMENTED BUT UNVERIFIED | Hotel details page and API exist; not opened by the browser suite |
+| HTL-02 | COMPLETE AND VERIFIED | UI flows: hotel details page (photos, amenities, policies, rooms, reviews) |
 | HTL-03 | COMPLETE AND VERIFIED | E2E; duplicate room name now returns 409 (was 500) |
 | HTL-04 | COMPLETE AND VERIFIED | E2E non-overlapping ranges |
-| HTL-05 | IMPLEMENTED BUT UNVERIFIED | Room edit rules reviewed; not exercised end to end |
+| HTL-05 | COMPLETE AND VERIFIED | UI flows (hotel moderator edits a room) |
 | HTL-06 | COMPLETE AND VERIFIED | E2E block, deactivate, delete rules |
-| HTL-08 | IMPLEMENTED BUT UNVERIFIED | Room status endpoint exists; M8 checks only its pagination envelope |
+| HTL-08 | COMPLETE AND VERIFIED | UI flows: room availability calendar in the hotel moderator dashboard |
 | HTL-09 | COMPLETE AND VERIFIED | E2E (check-in/out times now accepted by `PUT /hotels/:id/policies`) |
 | HTL-10 | COMPLETE AND VERIFIED | E2E |
 | HTL-11 | COMPLETE AND VERIFIED | E2E; M8 |
@@ -160,8 +160,8 @@ Six criteria were **incorrect or broken at the start of this audit** and were fi
 | ACC-02 | BLOCKED BY EXTERNAL CONFIGURATION | Email verification implemented (`EMAIL_VERIFICATION_ENABLED`, `mail.service.ts`; UT/M8 with mocked mailer). No SMTP test inbox configured |
 | ACC-07 | BLOCKED BY EXTERNAL CONFIGURATION | Password reset link implemented (M8 recovery flow with mocked mailer); needs SMTP |
 | GEN-01-B | BLOCKED BY EXTERNAL CONFIGURATION | Email notifications implemented; needs SMTP |
-| FLT-27 | IMPLEMENTED BUT UNVERIFIED | Booking change with fare difference has unit tests; not exercised against real Stripe |
-| FLT-28 | IMPLEMENTED BUT UNVERIFIED | Seat selection (reserved-seat lookup has a unit test); not exercised end to end |
+| FLT-27 | IMPLEMENTED BUT UNVERIFIED | Passed in the second-pass UI flows (change with fare difference via the Stripe Card Element); failed in the 11 Dec evening runs together with FLT-28 (see TEST_RESULTS, third pass). Re-check on a clean database |
+| FLT-28 | IMPLEMENTED BUT UNVERIFIED | Passed in the second-pass UI flows; failed in the 11 Dec evening runs (see TEST_RESULTS, third pass). Re-check on a clean database |
 | HTL-26 | COMPLETE AND VERIFIED | E2E moderator reply |
 | ITN-27 | COMPLETE AND VERIFIED | M8 only the owner's confirmed booking can be linked |
 | ITN-28 | COMPLETE AND VERIFIED | E2E PDF export |

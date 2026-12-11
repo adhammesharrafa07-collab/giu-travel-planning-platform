@@ -860,23 +860,33 @@ export class HotelsService {
         name: string;
       }
     > = [];
+    // Batched: one room query for every hotel and one query each for blocked and booked nights, instead of
+    // several round trips per room (the same rules as isRoomAvailable, evaluated in memory).
+    const allRooms = hotels.length
+      ? await this.roomModel.find({ hotelId: { $in: hotels.map((hotel) => hotel._id) }, isActive: true }).exec()
+      : [];
+    const unavailableRoomIds = new Set<string>();
+    if (stay && allRooms.length) {
+      const roomIds = allRooms.map((room) => room._id);
+      const nights = { $gte: stay.start, $lt: stay.end };
+      const [blocked, booked] = await Promise.all([
+        this.availabilityModel.distinct('roomId', { roomId: { $in: roomIds }, date: nights, $or: [{ isAvailable: false }, { isBlocked: true }] }).exec(),
+        this.roomNightLockModel.distinct('roomId', { roomId: { $in: roomIds }, date: nights, $or: [{ holdExpiresAt: null }, { holdExpiresAt: { $gt: new Date() } }] }).exec(),
+      ]);
+      for (const id of [...blocked, ...booked]) unavailableRoomIds.add(String(id));
+    }
+    const roomsByHotel = new Map<string, typeof allRooms>();
+    for (const room of allRooms) {
+      const key = String(room.hotelId);
+      roomsByHotel.set(key, [...(roomsByHotel.get(key) ?? []), room]);
+    }
     for (const hotel of hotels) {
-      const roomFilter: Record<string, unknown> = {
-        hotelId: hotel._id,
-        isActive: true,
-      };
       const averageRating = averages.get(String(hotel._id)) ?? null;
       if (dto.minRating !== undefined && (averageRating === null || averageRating < dto.minRating)) continue;
 
-      const rooms = await this.roomModel.find(roomFilter).exec();
-      const availableRooms = [];
-      for (const room of rooms) {
-        if (
-          !stay ||
-          (await this.isRoomAvailable(String(room._id), stay.start, stay.end))
-        )
-          availableRooms.push(room);
-      }
+      const rooms = roomsByHotel.get(String(hotel._id)) ?? [];
+      const availableRooms = rooms.filter((room) =>
+        !stay || (coversStay(room.bookableRanges, stay.start, stay.end) && !unavailableRoomIds.has(String(room._id))));
       const roomsNeeded = Math.max(1, dto.rooms ?? 1);
       const selectedRooms = selectRoomsForGuests(
         availableRooms,
