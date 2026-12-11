@@ -5,7 +5,7 @@ import { UsersService } from '../users/users.service.js';
 import { Hotel } from './schemas/hotel.schema.js';
 import { Room } from './schemas/room.schema.js';
 import { RoomAvailability } from './schemas/room-availability.schema.js';
-import { HotelsService, selectRoomsForGuests } from './hotels.service.js';
+import { HotelsService, selectRoomsForGuests, cheapestQualifyingPrice } from './hotels.service.js';
 
 describe('selectRoomsForGuests', () => {
   const rooms = [
@@ -18,6 +18,14 @@ describe('selectRoomsForGuests', () => {
     expect(selectRoomsForGuests(rooms, 2, 8)).toBeNull();
     expect(selectRoomsForGuests(rooms, 2, 6)?.map((room) => room.roomName)).toEqual(['large', 'medium']);
     expect(selectRoomsForGuests(rooms, 1, 4)?.map((room) => room.roomName)).toEqual(['large']);
+  });
+
+  it('includes the cheapest room that can satisfy the combined occupancy', () => {
+    const price = (count: number, guests: number) =>
+      cheapestQualifyingPrice(rooms, selectRoomsForGuests(rooms, count, guests)!, guests);
+    expect(price(1, 2)).toBe(80);
+    expect(price(2, 6)).toBe(80);
+    expect(price(2, 7)).toBe(100);
   });
 
   it('returns no room set if fewer than the requested rooms are available', () => {
@@ -123,7 +131,7 @@ describe('HotelsService.isRoomAvailable', () => {
           ]),
       }),
     } as never);
-    await expect(service.getBookingCurrency(roomId)).resolves.toBe('USD');
+    await expect(service.getBookingCurrency(roomId)).resolves.toBe('EGP');
     await expect(
       service.getRoomNightlyPrices(
         roomId,

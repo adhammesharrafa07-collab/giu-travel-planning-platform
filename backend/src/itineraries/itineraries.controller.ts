@@ -348,7 +348,7 @@ export class ItinerariesController {
 
   @Get(':id/flights')
   @OwnerOperation(
-    'ITN-26: Search a flight between itinerary days; departure on destination day',
+    "ITN-26: Search one-way or round-trip flights to the first day's city (dates default to the itinerary)",
     false,
     ItineraryFlightSearchResponseDto,
   )

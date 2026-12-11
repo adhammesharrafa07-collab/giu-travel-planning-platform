@@ -195,7 +195,7 @@ export class ItineraryListQueryDto {
   @Min(1)
   @Max(100)
   limit = 10;
-  @ApiPropertyOptional({ description: 'Literal title substring' })
+  @ApiPropertyOptional({ description: 'Literal title, city or country substring' })
   @IsOptional()
   @IsString()
   q?: string;
@@ -209,11 +209,11 @@ export class ItineraryListQueryDto {
   cityId?: string;
   @ApiPropertyOptional({
     enum: ['createdAt', 'updatedAt', 'startDate', 'title'],
-    default: 'createdAt',
+    default: 'updatedAt',
   })
   @IsOptional()
   @IsEnum({ createdAt: 'createdAt', updatedAt: 'updatedAt', startDate: 'startDate', title: 'title' })
-  sortBy = 'createdAt';
+  sortBy = 'updatedAt';
   @ApiPropertyOptional({ type: Number, minimum: 1, maximum: 60 })
   @IsOptional()
   @Type(() => Number)
@@ -221,6 +221,20 @@ export class ItineraryListQueryDto {
   @Min(1)
   @Max(60)
   duration?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 60 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  minDays?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 60 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  maxDays?: number;
   @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' })
   @IsOptional()
   @IsEnum({ asc: 'asc', desc: 'desc' })
@@ -237,17 +251,36 @@ export class ItineraryHotelQueryDto extends OmitType(SearchHotelsDto, [
   @IsMongoId()
   dayId: string;
 }
+export enum ItineraryTripType {
+  ONE_WAY = 'one-way',
+  ROUND_TRIP = 'round-trip',
+}
+/**
+ * ITN-26: search one-way or round-trip flights from a chosen origin airport to
+ * an airport in the city of the itinerary's first day. The outbound date
+ * defaults to the itinerary start date and the return date to the last day's
+ * date. All other FLT-11/FLT-12/FLT-15 search filters are forwarded unchanged.
+ */
 export class ItineraryFlightQueryDto extends OmitType(SearchFlightsDto, [
+  'originAirportId',
   'departureDate',
   'returnDate',
 ] as const) {
-  @ApiProperty({ description: 'Earlier itinerary day; determines origin city' })
+  @ApiProperty({ description: 'Origin airport chosen by the traveler (official airport ID)' })
   @IsMongoId()
-  fromDayId: string;
-  @ApiProperty({
-    description:
-      'Later itinerary day; determines destination city and departure date',
-  })
-  @IsMongoId()
-  toDayId: string;
+  originAirportId: string;
+  @ApiPropertyOptional({ enum: ItineraryTripType, default: ItineraryTripType.ONE_WAY })
+  @IsOptional()
+  @IsEnum(ItineraryTripType)
+  tripType?: ItineraryTripType;
+  @ApiPropertyOptional({ format: 'date', description: 'Outbound date; defaults to the itinerary start date' })
+  @IsOptional()
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  departureDate?: string;
+  @ApiPropertyOptional({ format: 'date', description: "Round-trip return date; defaults to the last itinerary day's date" })
+  @IsOptional()
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  returnDate?: string;
 }

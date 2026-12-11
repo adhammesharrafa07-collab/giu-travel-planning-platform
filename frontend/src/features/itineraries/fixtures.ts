@@ -1,6 +1,6 @@
 import { ApiRequestError, type CurrentUser } from "@/lib/api";
 import type { Mutation } from "./api";
-import { categories, nextDate, type Activity, type Day, type Entry, type Filters, type Result, type Summary, type Transport, type Trip, type TripInput } from "./model";
+import { categories, cityName, countryName, nextDate, type Activity, type Day, type Entry, type Filters, type Result, type Summary, type Transport, type Trip, type TripInput } from "./model";
 
 const previewDate = nextDate(new Date().toISOString().slice(0, 10), 30);
 const uid = () => crypto.randomUUID();
@@ -144,7 +144,10 @@ export const preview = {
   get, mutate, page,
   list(index: number, owner: string | null, filters?: Filters) {
     return page(trips.filter((trip) => owner ? trip.ownerId === owner : trip.visibility === "public" &&
-      (!filters?.q || trip.title.toLowerCase().includes(filters.q.toLowerCase())) &&
+      (!filters?.minDays || trip.days.length >= filters.minDays) &&
+      (!filters?.maxDays || trip.days.length <= filters.maxDays) &&
+      (!filters?.q || [trip.title, ...trip.countryCodes.map(countryName), ...trip.days.map(day => cityName(day.cityId))]
+        .some(text => text.toLowerCase().includes(filters.q.toLowerCase()))) &&
       (!filters?.countryCode || trip.countryCodes.includes(filters.countryCode)) &&
       (!filters?.cityId || trip.days.some((day) => day.cityId === filters.cityId))), index, filters?.duration ?? 0);
   },

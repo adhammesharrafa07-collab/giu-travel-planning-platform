@@ -1,6 +1,7 @@
 
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { PLATFORM_CURRENCY } from '../../common/currency.js';
 
 export type AirlineDocument = HydratedDocument<Airline>;
 
@@ -22,7 +23,7 @@ export class BaggagePolicy {
   @Prop({ required: true, min: 0, default: 0 })
   maxExtraBagsPerPassenger: number;
 
-  @Prop({ required: true, default: 'USD', uppercase: true })
+  @Prop({ required: true, default: PLATFORM_CURRENCY, uppercase: true })
   currency: string;
 }
 

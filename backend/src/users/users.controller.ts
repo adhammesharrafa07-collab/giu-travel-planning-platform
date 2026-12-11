@@ -19,6 +19,7 @@ import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { DeactivateAccountDto } from './dto/deactivate-account.dto.js';
 import { ApiCookieAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -84,7 +85,7 @@ export class UsersController {
       name: profile.name,
       email: profile.email,
       phone: profile.phone ?? null,
-      preferredCurrency: profile.preferredCurrency ?? 'USD',
+      preferredCurrency: profile.preferredCurrency ?? PLATFORM_CURRENCY,
       role: profile.role,
       status: profile.status,
       assignedAirline: profile.assignedAirline?.toString() ?? null,

@@ -3,6 +3,8 @@ import './globals.css';
 import './community.css';
 import './account.css';
 import './member2-feedback.css';
+import './site-header.css';
+import { SiteHeader } from '@/components/site-header';
 
 export const metadata: Metadata = {
   title: 'GIU Travel | Plan with purpose',
@@ -10,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body><SiteHeader />{children}</body></html>;
 }

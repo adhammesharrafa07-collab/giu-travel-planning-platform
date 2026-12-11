@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import { PLATFORM_CURRENCY } from '../../common/currency.js';
 
 export type PaymentDocument = HydratedDocument<Payment>;
 
@@ -66,7 +67,7 @@ export class Payment {
     required: true,
     uppercase: true,
     trim: true,
-    default: 'USD',
+    default: PLATFORM_CURRENCY,
   })
   currency: string;
 

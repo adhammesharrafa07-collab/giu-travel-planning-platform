@@ -35,6 +35,8 @@ export class HotelBooking {
   @Prop({ type: Object, default: {} }) cancellationPolicySnapshot: {
     description?: string;
     rules?: Array<{ hoursBeforeCheckIn: number; refundPercentage: number }>;
+    checkInTime?: string | null;
+    checkOutTime?: string | null;
   };
   @Prop({
     type: String,

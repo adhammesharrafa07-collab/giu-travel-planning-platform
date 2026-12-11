@@ -5,10 +5,11 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  Length,
+  IsIn,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { PLATFORM_CURRENCY } from '../../common/currency.js';
 
 export class UpdateBaggagePolicyDto {
   @ApiProperty({
@@ -52,11 +53,11 @@ export class UpdateBaggagePolicyDto {
   maxExtraBagsPerPassenger: number;
 
   @ApiPropertyOptional({
-    example: 'USD',
-    default: 'USD',
+    example: PLATFORM_CURRENCY,
+    default: PLATFORM_CURRENCY,
   })
   @IsOptional()
   @IsString()
-  @Length(3, 3)
-  currency?: string = 'USD';
+  @IsIn([PLATFORM_CURRENCY], { message: `Prices must use the platform currency (${PLATFORM_CURRENCY})` })
+  currency?: string = PLATFORM_CURRENCY;
 }

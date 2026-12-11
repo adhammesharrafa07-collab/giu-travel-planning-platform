@@ -100,8 +100,8 @@ export function BookingScreen({ id }: { id: string }) {
 
   const holdSeconds = booking ? Math.max(0, Math.ceil((Date.parse(booking.holdExpiresAt) - now) / 1000)) : 0;
   const held = booking?.status === 'held' && holdSeconds > 0;
-  const failed = booking?.status === 'failed';
-  const canRetry = failed && holdSeconds > 0 && payment?.status === 'failed';
+  const failed = booking?.status === 'failed' || (held && payment?.status === 'failed');
+  const canRetry = held && failed && payment?.status === 'failed';
   const canCancel = booking?.status === 'confirmed' && booking.legs.length > 0 &&
     booking.legs.every(({ flightId }) => flightId && flightId.status === 'scheduled' && Date.parse(flightId.departureTime) > now) &&
     !['pending', 'processing'].includes(refund?.status ?? '');
@@ -166,7 +166,7 @@ export function BookingScreen({ id }: { id: string }) {
         {booking.legs.map((leg, index) => <div className="flight-stack" key={index}>
           <h2>{index === 0 ? 'Outbound' : 'Return'}</h2>
           {leg.flightId ? <FlightRoute flight={leg.flightId} /> : <p>Flight details unavailable.</p>}
-          <p>{label(leg.cabinClass)} · {leg.seatCount} seats · {money(leg.unitPrice, booking.currency)} full fare per passenger · {money(leg.baggageFee, booking.currency)} extra baggage</p>
+          <p>{label(leg.cabinClass)} · {leg.seatCount} {leg.seatCount === 1 ? "seat" : "seats"} · {money(leg.unitPrice, booking.currency)} full fare per passenger · {money(leg.baggageFee, booking.currency)} extra baggage</p>
           {booking.status === 'confirmed' && booking.legs.every((item) => item.flightId && item.flightId.status === 'scheduled' && Date.parse(item.flightId.departureTime) > now) && leg.flightId && <Link className="flight-button secondary" href={`/flights?${new URLSearchParams({
             originAirportId: String(index === 0 ? leg.flightId.originAirportId._id : leg.flightId.destinationAirportId._id),
             destinationAirportId: String(index === 0 ? leg.flightId.destinationAirportId._id : leg.flightId.originAirportId._id),
@@ -181,6 +181,7 @@ export function BookingScreen({ id }: { id: string }) {
           <strong>{passenger.firstName} {passenger.lastName}</strong> · {label(passenger.passengerType ?? 'adult')}
           {passenger.dateOfBirth && <> · Born {passenger.dateOfBirth.slice(0, 10)}</>}
           {passenger.nationality && <> · {passenger.nationality}</>}
+          {(booking.selectedSeats ?? []).filter((seat) => seat.passengerIndex === index).map((seat) => { const leg = booking.legs.find((item) => item.flightId?._id === String(seat.flightId)); return <span key={String(seat.flightId) + seat.seatNumber}> · Seat {seat.seatNumber}{leg?.flightId ? ` on ${leg.flightId.flightNumber}` : ''}</span>; })}
           {passenger.passportNumber && <> · ID ending {passenger.passportNumber.slice(-4)}</>}
           {passenger.extraBagWeightsKg?.length ? <> · Extra bags {passenger.extraBagWeightsKg.join(', ')} kg</> : null}
         </li>)}</ul>
@@ -191,7 +192,7 @@ export function BookingScreen({ id }: { id: string }) {
       {(held || failed || booking.status === 'expired' || booking.status === 'held') && <section className="flight-card flight-stack">
         <h2>Payment</h2>
         {held && <p>Seats held for {Math.floor(holdSeconds / 60)}:{String(holdSeconds % 60).padStart(2, '0')}.</p>}
-        {failed && <p role="status">{payment?.failureMessage || 'Payment failed. Seats may need to be held again before retrying.'}</p>}
+        {failed && <p role="status">{payment?.failureMessage || 'Payment failed. Retry before the original hold expires.'}</p>}
         {!held && !canRetry && <p>To book again, <Link href="/flights">search for available flights</Link>.</p>}
         {(held || canRetry) && <>
           <p>{demoMode ? 'Demo checkout uses a simulated payment.' : 'Stripe test mode. Use a Stripe test card.'}</p>

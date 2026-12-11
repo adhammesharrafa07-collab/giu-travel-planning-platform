@@ -31,3 +31,6 @@ npm-debug.log*
 backend/node_modules/
 backend/dist/
 
+
+# Evaluation seed output: generated test files, credentials list and seed report (never commit)
+evaluation/

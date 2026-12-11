@@ -1,3 +1,4 @@
+import { waitForPayment } from '@/lib/payment-status';
 import { ApiRequestError, demoMode } from '@/lib/api';
 import { fetchWithSession } from '@/lib/session-fetch';
 import { duration, type Airport, type Booking, type ChangeQuote, type FlightChangeIntent, type Flight, type History, type HoldInput, type Intent, type Pagination, type Payment, type PolicySnapshot, type Quote, type Refund, type Search } from './model';
@@ -77,7 +78,10 @@ export const flightsApi = {
   accept: (id: string) => demoMode ? mockBookings.accept(id) : json(`/bookings/flight/${id}/accept-policies`, {}),
   intent: (id: string, idempotencyKey?: string) => json<Intent>(`${bookingPath(id)}/payments/intent`, { idempotencyKey }),
   payment: (id: string) => json<Payment>(paymentPath(id)),
-  verify: (id: string) => json(`${paymentPath(id)}/confirm`, {}),
+  verify: async (id: string) => {
+    await json(`${paymentPath(id)}/confirm`, {});
+    return waitForPayment(() => json<Payment>(paymentPath(id)));
+  },
   retry: (id: string) => json<Intent>(`${paymentPath(id)}/retry`, {}),
   quote: (id: string) => demoMode ? mockBookings.quote(id) : json<Quote>(`${bookingPath(id)}/refund-quote`),
   quoteConfirmedChange: (id: string, legIndex: number, flightId: string) => demoMode ? mockBookings.quoteChange(id, legIndex, flightId) : json<ChangeQuote>(`/flight-bookings/${encodeURIComponent(id)}/confirmed-changes/quote`, { legIndex, flightId }),

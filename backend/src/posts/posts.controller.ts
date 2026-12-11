@@ -26,9 +26,12 @@ import { FileInterceptor } from '@nestjs/platform-express';
 
 import { PostsService } from './posts.service.js';
 import { CreatePostDto } from './dto/create-post.dto.js';
+import { IsMongoId, ValidateIf } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 import { UpdatePostDto } from './dto/update-post.dto.js';
 
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/guards/jwt-auth.guard.js';
 import { PaginationDto } from '../common/dto/pagination.dto.js';
@@ -38,6 +41,13 @@ interface UploadedImageFile {
   buffer: Buffer;
   mimetype: string;
   size: number;
+}
+
+class PostItineraryDto {
+  @ApiProperty({ type: String, nullable: true })
+  @ValidateIf((_obj, value) => value !== null)
+  @IsMongoId()
+  itineraryId!: string | null;
 }
 
 @ApiTags('Posts')
@@ -94,9 +104,18 @@ export class PostsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get a published post by ID' })
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'BLG-02: get a published post; drafts and hidden posts are visible only to their author and admins (GEN-10)' })
   findOne(@Param('id') id: string, @CurrentUser() user?: AuthenticatedUser) {
     return this.postsService.findOne(id, user);
+  }
+
+  @Patch(':id/itinerary')
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Attach an owned public itinerary or detach with null' })
+  attach(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Body() dto: PostItineraryDto) {
+    return this.postsService.update(id, user.sub, dto);
   }
 
   @Patch(':id')

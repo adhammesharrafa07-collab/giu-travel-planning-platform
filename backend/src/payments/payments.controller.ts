@@ -83,7 +83,7 @@ export class PaymentsController {
   }
 
   @Post('payments/:id/confirm')
-  @ApiOperation({ summary: 'Verify payment status with Stripe and confirm its booking' })
+  @ApiOperation({ summary: 'PAY-01: check Stripe status while awaiting signed webhook confirmation' })
   confirm(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.paymentsService.confirm(id, user.sub);
   }

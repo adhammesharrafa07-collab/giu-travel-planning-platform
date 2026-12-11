@@ -54,7 +54,7 @@ export function CommunityBrowser({ initial, initialTag = "" }: { initial: Page<P
             <span className="read-mark">↗</span>
           </Link>
           <div className="card-content">
-            <div className="card-meta"><time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time><span>·</span>{post.tags?.[0] ? <Link href={`/community?tag=${encodeURIComponent(post.tags[0])}`}>#{post.tags[0]}</Link> : <span>Field notes</span>}</div>
+            <div className="card-meta"><time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString("en-US", { timeZone: "UTC",  month: "short", day: "numeric", year: "numeric" })}</time><span>·</span>{post.tags?.[0] ? <Link href={`/community?tag=${encodeURIComponent(post.tags[0])}`}>#{post.tags[0]}</Link> : <span>Field notes</span>}</div>
             <h3><Link href={`/community/${post._id}`}>{post.title}</Link></h3>
             <p className="card-excerpt">{excerpt.slice(0, 155)}{excerpt.length > 155 ? "…" : ""}</p>
             <div className="card-footer"><Link className="author-link" href={id ? `/authors/${id}` : "#"}><span className="avatar">{author?.name?.slice(0, 1) ?? "T"}</span><span>{author?.name ?? "Former traveler"}</span></Link><div className="card-stats"><span title="Likes">♡ {post.likeCount ?? 0}</span><span title="Comments">◌ {post.commentCount ?? 0}</span></div></div>

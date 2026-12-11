@@ -7,6 +7,14 @@ import type { Connection } from 'mongoose';
 export class ItineraryReferenceService {
   constructor(@InjectConnection() private readonly connection: Connection) {}
 
+  async matchingLocations(pattern: RegExp) {
+    const [countries, cities] = await Promise.all([
+      this.connection.collection('countries').distinct('code', { name: pattern }),
+      this.connection.collection('cities').distinct('cityId', { name: pattern }),
+    ]);
+    return { countries, cities };
+  }
+
   async country(code: string) {
     const country = await this.connection
       .collection<{

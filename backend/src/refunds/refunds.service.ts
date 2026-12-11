@@ -40,6 +40,12 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
 
 @Injectable()
 export class RefundsService {
+  private stripeTestKey() {
+    const key = this.configService.getOrThrow<string>('STRIPE_SECRET_KEY');
+    if (!/^(sk|rk)_test_/.test(key)) throw new ServiceUnavailableException('Stripe test key required');
+    return key;
+  }
+
   constructor(
     @InjectModel(Refund.name) private readonly refundModel: Model<Refund>,
     @InjectModel(Payment.name) private readonly paymentModel: Model<Payment>,
@@ -107,7 +113,7 @@ export class RefundsService {
       try {
         const response = await fetch('https://api.stripe.com/v1/refunds', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${this.configService.getOrThrow<string>('STRIPE_SECRET_KEY')}`, 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': String(refund._id) },
+          headers: { Authorization: `Bearer ${this.stripeTestKey()}`, 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': String(refund._id) },
           body: new URLSearchParams({ payment_intent: payment.providerPaymentIntentId!, amount: String(this.toMinorUnits(refundAmount, payment.currency)), 'metadata[refundRecordId]': String(refund._id), 'metadata[bookingId]': bookingId, 'metadata[flightChangeId]': changeId }),
         });
         const result = await response.json() as StripeRefund & { error?: { message?: string } };
@@ -266,7 +272,7 @@ export class RefundsService {
       const response = await fetch('https://api.stripe.com/v1/refunds', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${this.configService.getOrThrow<string>('STRIPE_SECRET_KEY')}`,
+          Authorization: `Bearer ${this.stripeTestKey()}`,
           'Content-Type': 'application/x-www-form-urlencoded',
           'Idempotency-Key': String(refund._id),
         },
@@ -417,7 +423,7 @@ export class RefundsService {
       const response = await fetch('https://api.stripe.com/v1/refunds', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${this.configService.getOrThrow<string>('STRIPE_SECRET_KEY')}`,
+          Authorization: `Bearer ${this.stripeTestKey()}`,
           'Content-Type': 'application/x-www-form-urlencoded',
           'Idempotency-Key': String(refund._id),
         },

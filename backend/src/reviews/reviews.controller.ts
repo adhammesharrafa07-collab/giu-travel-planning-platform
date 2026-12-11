@@ -50,6 +50,17 @@ export class ReviewsController {
     return this.reviewsService.create(bookingId, user, dto);
   }
 
+  @Post('reviews/:reviewId/reply')
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth('access_token')
+  @ApiOperation({ summary: 'Reply to a hotel review as its assigned moderator' })
+  postReply(
+    @Param('reviewId') reviewId: string,
+    @Body() dto: ReviewReplyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.reviewsService.reply(reviewId, user, dto);
+  }
   @Patch('reviews/:reviewId')
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth('access_token')

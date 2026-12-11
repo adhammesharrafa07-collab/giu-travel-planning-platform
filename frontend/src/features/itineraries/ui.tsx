@@ -12,6 +12,7 @@ import { FlightSearch, HotelSearch } from "./search";
 import { flightsApi } from "@/features/flights/api";
 import type { Booking as FlightBooking } from "@/features/flights/model";
 import { hotelApi, type HotelBooking } from "@/lib/hotels";
+import { PLATFORM_CURRENCY } from '@/lib/currency';
 
 type Save = (action: Mutation) => Promise<Trip | undefined>;
 const value = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
@@ -101,11 +102,15 @@ export function TripList({ pub = false }: { pub?: boolean }) {
   }
   return <><h1>{pub ? "Explore itineraries" : "My itineraries"}</h1>
     {pub && <section className="trip-panel"><Form label="Search itineraries" save={async (data) => {
-      setFilters({ q: value(data, "q"), duration: Number(value(data, "duration")), countryCode: value(data, "country"), cityId: value(data, "city") });
+      const minDays = Number(value(data, "minDays"));
+      const maxDays = Number(value(data, "maxDays"));
+      if (maxDays && minDays > maxDays) throw new Error("Minimum days cannot exceed maximum days.");
+      setFilters({ q: value(data, "q"), duration: 0, minDays, maxDays, countryCode: value(data, "country"), cityId: value(data, "city") });
       setPage(1);
     }}><div className="trip-fields">
       <label>Keyword<input name="q" type="search" /></label>
-      <label>Duration in days<input name="duration" type="number" min={1} max={60} /></label>
+      <label>Minimum days<input name="minDays" type="number" min={1} max={60} /></label>
+      <label>Maximum days<input name="maxDays"  type="number" min={1} max={60} /></label>
       <label>Country<select name="country"><option value="">All countries</option>{options(countries)}</select></label>
       <label>City<select name="city"><option value="">All cities</option>{options(cities)}</select></label>
     </div></Form></section>}
@@ -292,7 +297,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, retry] = useState(0);
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(PLATFORM_CURRENCY);
   const [summary, setSummary] = useState<Summary>();
   const [rateError, setRateError] = useState<unknown>();
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -306,7 +311,7 @@ export function TripDetail({ id, pub = false }: { id: string; pub?: boolean }) {
       const user = pub ? undefined : await itineraries.traveler();
       const record = await itineraries.get(id, pub);
       if (active) {
-        setCurrency(user?.preferredCurrency || countries.find(([code]) => code === record.countryCode)?.[2] || "USD");
+        setCurrency(user?.preferredCurrency || countries.find(([code]) => code === record.countryCode)?.[2] || PLATFORM_CURRENCY);
         setTrip(record);
       }
     }

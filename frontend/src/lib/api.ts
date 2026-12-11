@@ -1,4 +1,5 @@
 import { fetchWithSession } from "@/lib/session-fetch";
+import { PLATFORM_CURRENCY } from './currency';
 
 export type Account = {
   id?: string;
@@ -133,7 +134,7 @@ type Snapshot = PageResult<Account> & {
   currentUser?: { name?: string; email?: string };
 };
 
-export const demoMode = process.env.NEXT_PUBLIC_API_MODE !== "live";
+export const demoMode = process.env.NEXT_PUBLIC_API_MODE === "demo";
 const base = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001/api"
 ).replace(/\/$/, "");
@@ -283,7 +284,7 @@ const demoBookings: Booking[] = [
     userEmail: "mariam.hassan@example.com",
     createdAt: "2026-11-26T09:30:00Z",
     total: 428,
-    currency: "USD",
+    currency: PLATFORM_CURRENCY,
     status: "confirmed",
   },
   {
@@ -294,7 +295,7 @@ const demoBookings: Booking[] = [
     userEmail: "omar.saeed@example.com",
     createdAt: "2026-11-25T14:20:00Z",
     total: 760,
-    currency: "USD",
+    currency: PLATFORM_CURRENCY,
     status: "confirmed",
   },
   {
@@ -305,7 +306,7 @@ const demoBookings: Booking[] = [
     userEmail: "nour@example.com",
     createdAt: "2026-11-25T08:10:00Z",
     total: 285,
-    currency: "USD",
+    currency: PLATFORM_CURRENCY,
     status: "pending",
   },
   {
@@ -316,7 +317,7 @@ const demoBookings: Booking[] = [
     userEmail: "salma.fathy@example.com",
     createdAt: "2026-11-24T17:40:00Z",
     total: 520,
-    currency: "USD",
+    currency: PLATFORM_CURRENCY,
     status: "cancelled",
   },
 ];
@@ -422,7 +423,7 @@ const demoAuthAccounts: DemoAuthAccount[] = [
       role: "tourist",
       status: "active",
       phone: "",
-      preferredCurrency: "USD",
+      preferredCurrency: PLATFORM_CURRENCY,
     },
     failedAttempts: 0,
   },
@@ -492,7 +493,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     });
   } catch {
     throw new Error(
-      `Cannot reach the API at ${base}. Start the NestJS service or switch NEXT_PUBLIC_API_MODE to demo.`,
+      `Cannot reach the API at ${base}. Check your connection and try again.`,
     );
   }
   const payload = await response.json().catch(() => null);
@@ -569,7 +570,7 @@ function normalizeBooking(booking: Booking & Record<string, unknown>): Booking {
       booking.total ?? booking.totalPrice ?? booking.quotedTotal ?? 0,
     ),
     reference: booking.reference ?? String(booking.bookingReference ?? ""),
-    currency: String(booking.currency ?? "USD"),
+    currency: String(booking.currency ?? PLATFORM_CURRENCY),
   };
 }
 function normalizeReport(report: Report & Record<string, unknown>): Report {
@@ -661,7 +662,7 @@ export const api = {
       role: "tourist",
       status: "active",
       phone: "",
-      preferredCurrency: "USD",
+      preferredCurrency: PLATFORM_CURRENCY,
     };
     demoAuthAccounts.push({ user, failedAttempts: 0 });
     return user;
@@ -1023,9 +1024,14 @@ export const api = {
     };
   },
   async listProviderChoices(type: "airline" | "hotel") {
-    return (
-      await api.listProviders({ page: 1, limit: 100, type, status: "active" })
-    ).items;
+    // ADM-08: every active provider must be assignable, not only the first page of 100.
+    const items: Provider[] = [];
+    for (let page = 1; ; page++) {
+      const result = await api.listProviders({ page, limit: 100, type, status: "active" });
+      items.push(...result.items);
+      if (page >= (result.pagination?.totalPages ?? 1) || result.items.length === 0) break;
+    }
+    return items;
   },
   async listCities(): Promise<ReferenceCity[]> {
     if (demoMode)

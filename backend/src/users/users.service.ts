@@ -336,7 +336,7 @@ export class UsersService {
     const limit = Math.min(100, Math.max(1, pagination.limit || 10));
     if (!ids.length) return { items: [], pagination: { page, limit, total: 0, totalPages: 0 } };
     const itineraries = this.connection.collection('itineraries');
-    const filter = { _id: { $in: ids }, visibility: 'public' };
+    const filter = { _id: { $in: ids }, visibility: 'public', isHidden: { $ne: true } };
     const [items, total] = await Promise.all([
       itineraries.find(filter).project({ title: 1, countryCode: 1, countryCodes: 1, startDate: 1, visibility: 1, days: 1, transportCosts: 1, cityGroups: 1, updatedAt: 1, ownerId: 1 }).sort({ title: 1 }).skip((page - 1) * limit).limit(limit).toArray(),
       itineraries.countDocuments(filter),
@@ -347,7 +347,7 @@ export class UsersService {
   async addFavoriteItinerary(userId: string, itineraryId: string) {
     if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(itineraryId)) throw new BadRequestException('Invalid user or itinerary ID');
     const id = new Types.ObjectId(itineraryId);
-    const exists = await this.connection.collection('itineraries').findOne({ _id: id, visibility: 'public' }, { projection: { _id: 1 } });
+    const exists = await this.connection.collection('itineraries').findOne({ _id: id, visibility: 'public', isHidden: { $ne: true } }, { projection: { _id: 1 } });
     if (!exists) throw new NotFoundException('Public itinerary not found');
     await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $addToSet: { favoriteItineraries: id } }).exec();
     return { itineraryId, favorited: true };

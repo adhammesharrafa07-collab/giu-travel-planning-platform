@@ -26,6 +26,7 @@ export type Booking = {
   legs: { flightId: Flight | null; cabinClass: CabinClass; seatCount: number; unitPrice: number; baggageFee: number }[];
   bookingReference: string | null; paymentId: string | null; holdExpiresAt: string; totalPrice: number;
   currency: string; policiesAcceptedAt: string | null;
+  selectedSeats?: { flightId: string; passengerIndex: number; seatNumber: string }[];
 };
 export type PolicySnapshot = { legs: (Terms & { flightId: string; airlineName: string })[] };
 export type Payment = { _id: string; status: string; failureMessage?: string; idempotencyKey?: string | null };

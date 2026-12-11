@@ -3,7 +3,7 @@ import { PostStatus } from './schemas/post.schema.js';
 import { UserStatus } from '../users/schemas/user.schema.js';
 
 describe('PostsService public keyword search', () => {
-  it('searches title, tags and active author names, then sorts by interactions', async () => {
+  it('searches title, tags and active or suspended author names, then sorts by interactions', async () => {
     const authorId = '507f1f77bcf86cd799439011';
     const resultRows = [{ _id: '507f1f77bcf86cd799439012', title: 'Ada travel tips' }];
     const pipelineExec = vi.fn().mockResolvedValue(resultRows);
@@ -36,7 +36,7 @@ describe('PostsService public keyword search', () => {
 
     const result = await service.findAll({ page: 2, limit: 10 } as never, undefined, 'ada.*');
 
-    expect(userModel.find).toHaveBeenCalledWith({ status: UserStatus.ACTIVE, name: /ada\.\*/i });
+    expect(userModel.find).toHaveBeenCalledWith({ status: { $in: [UserStatus.ACTIVE, UserStatus.SUSPENDED] }, name: /ada\.\*/i });
     expect(aggregate).toHaveBeenCalledOnce();
     const calls = aggregate.mock.calls as unknown as Array<[Array<Record<string, any>>]>;
     const stages = calls[0]![0];

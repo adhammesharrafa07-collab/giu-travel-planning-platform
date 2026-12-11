@@ -6,6 +6,23 @@ import bcrypt from 'bcrypt';
 
 const referenceDir = fileURLToPath(new URL('../data/reference/', import.meta.url));
 
+const supportedCurrencies = [
+  { code: 'USD', name: 'US Dollar', symbol: '$' },
+  { code: 'EUR', name: 'Euro', symbol: '€' },
+  { code: 'GBP', name: 'British Pound', symbol: '£' },
+  { code: 'EGP', name: 'Egyptian Pound', symbol: 'E£' },
+  { code: 'AED', name: 'UAE Dirham', symbol: 'AED' },
+  { code: 'SAR', name: 'Saudi Riyal', symbol: 'SAR' },
+  { code: 'JPY', name: 'Japanese Yen', symbol: '¥' },
+];
+
+// Every currency used by the official Countries.csv must have display metadata here.
+function ensureCountryCurrenciesSupported(countries) {
+  const known = new Set(supportedCurrencies.map((currency) => currency.code));
+  const missing = [...new Set(countries.map((country) => country.currency.toUpperCase()))].filter((code) => !known.has(code));
+  if (missing.length) throw new Error(`Countries.csv uses currencies without metadata in seed.mjs: ${missing.join(', ')}`);
+}
+
 function parseCsv(text) {
   const rows = [];
   let row = [];
@@ -108,12 +125,14 @@ async function seedAirports(records) {
 }
 
 async function seedReferenceData() {
+  ensureUnique(supportedCurrencies, 'code', 'Currencies');
   const countries = await readCsv('Countries.csv', ['code', 'name', 'currency']);
   const cities = await readCsv('Cities.csv', ['city_id', 'name', 'country_code']);
   const airports = await readCsv('Airports.csv', ['iata_code', 'name', 'city_id', 'country_code', 'time_zone']);
   const attractions = await readCsv('Attractions.csv', ['attraction_id', 'name', 'city_id']);
 
   ensureUnique(countries, 'code', 'Countries');
+  ensureCountryCurrenciesSupported(countries);
   ensureUnique(cities, 'city_id', 'Cities');
   ensureUnique(airports, 'iata_code', 'Airports');
   ensureUnique(attractions, 'attraction_id', 'Attractions');
@@ -154,16 +173,6 @@ async function seedReferenceData() {
     name: record.name,
     cityId: record.city_id,
   }));
-
-  const supportedCurrencies = [
-    { code: 'USD', name: 'US Dollar', symbol: '$' },
-    { code: 'EUR', name: 'Euro', symbol: '€' },
-    { code: 'GBP', name: 'British Pound', symbol: '£' },
-    { code: 'EGP', name: 'Egyptian Pound', symbol: 'E£' },
-    { code: 'AED', name: 'UAE Dirham', symbol: 'AED' },
-    { code: 'SAR', name: 'Saudi Riyal', symbol: 'SAR' },
-    { code: 'JPY', name: 'Japanese Yen', symbol: '¥' },
-  ];
 
   const results = await Promise.all([
     seedCollection('countries', countries.map((record) => ({
@@ -223,6 +232,8 @@ if (process.argv.includes('--dry-run')) {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error('MONGODB_URI is required. Copy .env.example to backend/.env and configure it.');
   try {
+    const dns = process.env.MONGODB_DNS_SERVERS?.split(',').map(s => s.trim()).filter(Boolean);
+    if (dns?.length) (await import('node:dns')).setServers(dns);
     await mongoose.connect(uri);
     const reference = await seedReferenceData();
     const referenceOnly = process.argv.includes('--reference-only');
@@ -234,11 +245,13 @@ if (process.argv.includes('--dry-run')) {
 }
 
 async function seedReferenceDataDryRun() {
+  ensureUnique(supportedCurrencies, 'code', 'Currencies');
   const countries = await readCsv('Countries.csv', ['code', 'name', 'currency']);
   const cities = await readCsv('Cities.csv', ['city_id', 'name', 'country_code']);
   const airports = await readCsv('Airports.csv', ['iata_code', 'name', 'city_id', 'country_code', 'time_zone']);
   const attractions = await readCsv('Attractions.csv', ['attraction_id', 'name', 'city_id']);
   ensureUnique(countries, 'code', 'Countries');
+  ensureCountryCurrenciesSupported(countries);
   ensureUnique(cities, 'city_id', 'Cities');
   ensureUnique(airports, 'iata_code', 'Airports');
   ensureUnique(attractions, 'attraction_id', 'Attractions');
@@ -260,5 +273,5 @@ async function seedReferenceDataDryRun() {
   for (const attraction of attractions) {
     if (!cityIds.has(attraction.city_id)) throw new Error(`Attraction ${attraction.attraction_id} references unknown city ${attraction.city_id}.`);
   }
-  return { countries: countries.length, cities: cities.length, airports: airports.length, attractions: attractions.length, currencies: 7 };
+  return { countries: countries.length, cities: cities.length, airports: airports.length, attractions: attractions.length, currencies: supportedCurrencies.length };
 }

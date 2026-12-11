@@ -21,7 +21,7 @@ export function AuthorItineraries({ itineraries }: { itineraries: PublicItinerar
         return <article className="post-card" key={trip._id}><div className="card-content">
           <p className="eyebrow">{countries.map(countryName).join(" · ") || "Travel plan"}</p>
           <h3><Link href={`/itineraries/explore/${encodeURIComponent(trip._id)}`}>{trip.title}</Link></h3>
-          <p className="card-excerpt">Starts {new Date(`${trip.startDate}T00:00:00`).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}{dayCount ? ` · ${dayCount} ${dayCount === 1 ? "day" : "days"}` : ""}</p>
+          <p className="card-excerpt">Starts {new Date(`${trip.startDate}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC",  year: "numeric", month: "long", day: "numeric" })}{dayCount ? ` · ${dayCount} ${dayCount === 1 ? "day" : "days"}` : ""}</p>
           <Link className="button button-light" href={`/itineraries/explore/${encodeURIComponent(trip._id)}`}>View itinerary →</Link>
         </div></article>;
       })}</div>

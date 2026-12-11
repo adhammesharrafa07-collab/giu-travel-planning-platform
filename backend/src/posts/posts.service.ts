@@ -83,7 +83,7 @@ export class PostsService {
   private async requirePublicItinerary(id: string, authorId: string) {
     this.validateObjectId(id, 'itinerary');
     const itinerary = await this.userModel.db.collection('itineraries').findOne({
-      _id: new Types.ObjectId(id), visibility: 'public',
+      _id: new Types.ObjectId(id), visibility: 'public', isHidden: { $ne: true },
     }, { projection: { ownerId: 1 } });
     if (!itinerary) throw new BadRequestException('Only a public itinerary may be attached');
     if (String(itinerary.ownerId) !== authorId) throw new ForbiddenException('Only the itinerary owner may attach it');
@@ -144,7 +144,7 @@ export class PostsService {
       const escapedKeyword = normalizedKeyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const keywordRegex = new RegExp(escapedKeyword, 'i');
       const matchingAuthors = await this.userModel
-        .find({ status: UserStatus.ACTIVE, name: keywordRegex })
+        .find({ status: { $in: [UserStatus.ACTIVE, UserStatus.SUSPENDED] }, name: keywordRegex })
         .select('_id')
         .lean()
         .exec();
@@ -180,7 +180,7 @@ export class PostsService {
       const itemsPromise = this.postModel.aggregate(pipeline).exec().then((rows) =>
         this.postModel.populate(rows, [
           { path: 'authorId', select: 'name role' },
-          { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+          { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public', isHidden: { $ne: true } } },
         ]),
       );
       const [items, total] = await Promise.all([
@@ -202,7 +202,7 @@ export class PostsService {
     ]);
     const itemsWithCounts = await this.withEngagementCounts(await this.postModel.populate(items, [
       { path: 'authorId', select: 'name role' },
-      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public', isHidden: { $ne: true } } },
     ]));
 
     return {
@@ -233,7 +233,7 @@ export class PostsService {
     const author = await this.userModel
       .findOne({
         _id: new Types.ObjectId(authorId),
-        status: UserStatus.ACTIVE,
+        status: { $in: [UserStatus.ACTIVE, UserStatus.SUSPENDED] },
       })
       .select('name role createdAt')
       .lean()
@@ -265,7 +265,7 @@ export class PostsService {
     ]);
     const itemsWithCounts = await this.withEngagementCounts(await this.postModel.populate(items, [
       { path: 'authorId', select: 'name role' },
-      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } },
+      { path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public', isHidden: { $ne: true } } },
     ]));
     const publicItineraries = await this.postModel.db.collection('itineraries').find({
       ownerId: new Types.ObjectId(authorId), visibility: 'public', isHidden: { $ne: true },
@@ -325,7 +325,7 @@ export class PostsService {
     const post = await this.postModel
       .findById(id)
       .populate('authorId', 'name role')
-      .populate({ path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public' } })
+      .populate({ path: 'itineraryId', select: 'title countryCode startDate visibility', match: { visibility: 'public', isHidden: { $ne: true } } })
       .exec();
 
     if (!post) {

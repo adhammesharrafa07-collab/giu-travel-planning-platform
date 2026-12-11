@@ -28,7 +28,7 @@ export type Trip = TripInput & {
   originalAuthorId: string | null; originalAuthorName?: string; days: Day[]; transportCosts: Transport[]; bookings?: BookingLink[];
   cityGroups: Group[]; updatedAt: string; dayCount?: number;
 };
-export type Filters = { q: string; countryCode: string; cityId: string; duration: number };
+export type Filters = { q: string; countryCode: string; cityId: string; duration: number; minDays?: number; maxDays?: number };
 export type Result = { results: Trip[]; pagination: { page: number; totalPages: number } };
 export type Summary = {
   currency: string; exchangeRate: { rateDate: string } | null;

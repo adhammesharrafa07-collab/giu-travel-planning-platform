@@ -146,9 +146,10 @@ export class ItineraryHotelSearchResponseDto {
   pagination: PaginationResponseDto;
 }
 export class ItineraryFlightContextResponseDto {
-  @ApiProperty() fromDayId: string;
-  @ApiProperty() toDayId: string;
+  @ApiProperty({ example: 'cairo', description: "City of the itinerary's first day" }) cityId: string;
+  @ApiProperty({ example: 'one-way' }) tripType: string;
   @ApiProperty({ format: 'date' }) departureDate: string;
+  @ApiProperty({ format: 'date', nullable: true }) returnDate: string | null;
   @ApiProperty() originAirportId: string;
   @ApiProperty() destinationAirportId: string;
 }

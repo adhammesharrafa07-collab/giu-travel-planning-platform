@@ -2,6 +2,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
+  IsDivisibleBy,
+  ArrayUnique,
   IsNumber,
   Max,
   Min,
@@ -13,11 +15,12 @@ import { Type } from 'class-transformer';
 export class CancellationRuleDto {
   @ApiProperty({
     example: 48,
-    description: 'Minimum hours before departure for this refund rule',
+    description: 'FLT-09: whole days before departure, in multiples of 24 hours',
   })
   @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @IsDivisibleBy(24, { message: 'Departure thresholds must be whole days expressed in hours' })
   hoursBeforeDeparture: number;
 
   @ApiProperty({
@@ -47,6 +50,7 @@ export class UpdateCancellationPolicyDto {
   })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayUnique((rule: CancellationRuleDto) => rule?.hoursBeforeDeparture)
   @ValidateNested({ each: true })
   @Type(() => CancellationRuleDto)
   rules: CancellationRuleDto[];

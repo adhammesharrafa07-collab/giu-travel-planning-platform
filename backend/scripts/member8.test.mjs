@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import sharp from 'sharp';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -14,6 +15,7 @@ import { HotelsService } from '../dist/hotels/hotels.service.js';
 import { FlightsService } from '../dist/flights/flights.service.js';
 import { MailService } from '../dist/mail/mail.service.js';
 
+const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'white' } }).png().toBuffer();
 const mailbox = new Map();
 const localMail = {
   isConfigured: () => true,
@@ -192,6 +194,44 @@ test('Swagger contains mandatory and optional operations, validated DTOs and mul
   await api.get('/api/docs').expect(200);
 });
 
+test('ACC-05/06 lockout, reset, idle expiration and revoked refresh', async () => {
+  const email = 'lockout@example.test';
+  await login(email);
+  const users = fixture.connection.collection('users');
+  const attempt = password => api.post('/api/auth/login').send({ email, password });
+  for (let i = 0; i < 4; i++) await attempt('Wrong123').expect(401);
+  await attempt('Wrong123').expect(429);
+  await attempt('Member8Test2026').expect(429);
+  const locked = await users.findOne({ email });
+  assert.ok(Math.abs(locked.lockUntil.getTime() - Date.now() - 900000) < 5000);
+  await users.updateOne({ email }, { $set: { lockUntil: new Date(0) } });
+  const auth = cookie(await attempt('Member8Test2026').expect(200));
+  assert.equal((await users.findOne({ email })).failedLoginAttempts, 0);
+  await users.updateOne({ email }, { $set: { lastActivityAt: new Date(Date.now() - 1800001) } });
+  await send('get', '/api/auth/me', undefined, auth).expect(401);
+  await send('post', '/api/auth/refresh', {}, auth).expect(401);
+  const next = cookie(await attempt('Member8Test2026').expect(200));
+  await send('post', '/api/auth/logout', {}, next).expect(200);
+  await send('post', '/api/auth/refresh', {}, next).expect(401);
+});
+
+test('ITN-05 rejects day 61 without changing the first 60 days', async () => {
+  const created = (await send('post', '/api/itineraries', {
+    title: 'Length test', countryCodes: ['EG'], startDate: '2027-03-04',
+  }).expect(201)).body;
+  const path = '/api/itineraries/' + created._id;
+  for (let i = 0; i < 60; i++) await send('post', path + '/days', { cityId: 'cairo' }).expect(201);
+  await send('post', path + '/days', { cityId: 'cairo' }).expect(400);
+  assert.equal((await send('get', path).expect(200)).body.days.length, 60);
+  await send('delete', path).expect(200);
+});
+
+test('ACC-19 rejects cross-origin logout before revoking a session', async () => {
+  await send('post', '/api/auth/logout').set('Origin', 'https://untrusted.invalid').expect(403);
+  await send('post', '/api/auth/logout').set('Origin', 'null').expect(403);
+  await send('get', '/api/auth/me').expect(200);
+});
+
 test('account verification, recovery, refresh, profile and administrator account lifecycle', async () => {
   await api.get('/api').expect(200);
   const email = 'account-lifecycle@example.test';
@@ -357,6 +397,25 @@ test('public post search matches title, tags and authors, ranked by interactions
   assert.deepEqual(noResults.body.items, []);
 });
 
+test('ACC-16 suspended authors stay visible while login and private requests are denied', async () => {
+  const email = 'suspension@example.test';
+  const account = await login(email);
+  const name = 'Unique Suspended Author';
+  await send('patch', '/api/users/me', { name }, account.cookie).expect(200);
+  const post = (await send('post', '/api/posts', {
+    title: 'A public journey', content: 'A story to keep online', status: 'published',
+  }, account.cookie).expect(201)).body;
+  const accountPath = '/api/admin/accounts/' + account.id;
+  await send('patch', accountPath + '/suspend', {}, admin).expect(200);
+  await send('get', '/api/auth/me', undefined, account.cookie).expect(401);
+  await api.post('/api/auth/login').send({ email, password: 'Member8Test2026' }).expect(401);
+  const search = await api.get('/api/posts').query({ q: name }).expect(200);
+  assert.ok(search.body.items.some(item => item._id === post._id));
+  await api.get('/api/authors/' + account.id).expect(200);
+  await send('patch', accountPath + '/reactivate', {}, admin).expect(200);
+  await api.post('/api/auth/login').send({ email, password: 'Member8Test2026' }).expect(200);
+});
+
 test('flight and hotel booking history exposes paginated groups over HTTP', async () => {
   const flightHistory = await send('get', '/api/flight-bookings?page=2&limit=5').expect(200);
   assert.deepEqual(flightHistory.body.bookings, []);
@@ -500,6 +559,27 @@ test('activities validate attractions, enforce ownership and support edits', asy
   assert.equal(trip.days[0].activities[0].time, null);
 });
 
+test('GEN-08 server uploads reject spoofed files and support retrieval and removal', async () => {
+  const previous = process.env.IMAGE_STORAGE;
+  process.env.IMAGE_STORAGE = 'server';
+  try {
+    const path = '/api/activities/' + activityId + '/images';
+    const upload = (buffer, filename) => send('post', path).attach('file', buffer, filename);
+    await upload(png, 'spoof.jpg').expect(400);
+    await upload(png.subarray(0, 15), 'truncated.png').expect(400);
+    const { body } = await upload(png, 'photo.png').expect(201);
+    const image = body.days[0].activities[0].images[0];
+    const url = new URL(image.imageUrl).pathname;
+    const response = await api.get(url).expect('Content-Type', /image\/png/).expect(200);
+    assert.deepEqual(response.body, png);
+    await send('delete', path + '/' + image._id).expect(200);
+    await api.get(url).expect(404);
+  } finally {
+    if (previous === undefined) delete process.env.IMAGE_STORAGE;
+    else process.env.IMAGE_STORAGE = previous;
+  }
+});
+
 test('activity images use real shared upload validation with a mocked Cloudinary boundary', async () => {
   const path = `/api/activities/${activityId}/images`;
   await send('post', path).expect(400);
@@ -514,7 +594,7 @@ test('activity images use real shared upload validation with a mocked Cloudinary
   await api
     .post(path)
     .set('Cookie', other)
-    .attach('file', Buffer.from('png'), {
+    .attach('file', png, {
       filename: 'image.png',
       contentType: 'image/png',
     })
@@ -523,7 +603,7 @@ test('activity images use real shared upload validation with a mocked Cloudinary
     await api
       .post(path)
       .set('Cookie', owner)
-      .attach('file', Buffer.from('png'), {
+      .attach('file', png, {
         filename: 'image.png',
         contentType: 'image/png',
       })
@@ -703,7 +783,7 @@ test('cloned image storage is independent and original removal does not delete c
     await api
       .post(`/api/activities/${activityId}/images`)
       .set('Cookie', owner)
-      .attach('file', Buffer.from('png'), {
+      .attach('file', png, {
         filename: 'image.png',
         contentType: 'image/png',
       })
@@ -712,7 +792,7 @@ test('cloned image storage is independent and original removal does not delete c
   const originalImage = trip.days[0].activities[0].images[0];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () =>
-    new Response(Buffer.from('png'), {
+    new Response(png, {
       headers: { 'content-type': 'image/png' },
     });
   let clone;
@@ -775,8 +855,31 @@ test('blog drafts, ownership, tags, comments, likes, images and author page meet
   assert.equal(String(post.itineraryId), String(trip._id));
   const detachedPost = (await send('patch', `/api/posts/${post._id}`, { itineraryId: null }).expect(200)).body;
   assert.equal(detachedPost.itineraryId, null);
+  const attachment = '/api/posts/' + post._id + '/itinerary';
+  await send('patch', attachment, { itineraryId: trip._id }, other).expect(r => assert.ok([403, 404].includes(r.status)));
+  await send('patch', attachment, {}).expect(400);
+  await send('patch', attachment, { itineraryId: trip._id }).expect(200);
+  assert.equal((await send('patch', attachment, { itineraryId: null }).expect(200)).body.itineraryId, null);
   const linkedPost = (await send('patch', `/api/posts/${post._id}`, { itineraryId: trip._id }).expect(200)).body;
   assert.equal(String(linkedPost.itineraryId), String(trip._id));
+  const favoriteUrl = '/api/users/me/favorites/itineraries';
+  const itineraryKey = { _id: new Types.ObjectId(trip._id) };
+  const itineraries = fixture.connection.collection('itineraries');
+  await send('post', favoriteUrl + '/' + trip._id, {}, other).expect(201);
+  await itineraries.updateOne(itineraryKey, { $set: { isHidden: true } });
+  try {
+    await api.get('/api/itineraries/public/' + trip._id).expect(404);
+    await send('post', favoriteUrl + '/' + trip._id, {}, other).expect(404);
+    const favorites = (await send('get', favoriteUrl, undefined, other).expect(200)).body;
+    assert.ok(!favorites.items.some(item => item._id === trip._id));
+    const publicPost = (await api.get('/api/posts/' + post._id).expect(200)).body;
+    assert.equal(publicPost.itineraryId, null);
+    await send('patch', '/api/posts/' + post._id, { itineraryId: trip._id }).expect(400);
+    await send('post', '/api/itineraries/' + trip._id + '/clone', {}, other).expect(404);
+  } finally {
+    await itineraries.updateOne(itineraryKey, { $set: { isHidden: false } });
+    await send('delete', favoriteUrl + '/' + trip._id, undefined, other).expect(200);
+  }
   const publicList = (await api.get('/api/posts?page=1&limit=10').expect(200)).body;
   const listedPost = publicList.items.find((item) => item._id === post._id);
   assert.ok(listedPost);
@@ -819,7 +922,7 @@ test('blog drafts, ownership, tags, comments, likes, images and author page meet
   assert.ok(author.publicItineraries.some((itinerary) => itinerary._id === trip._id));
 
   const uploaded = await send('post', `/api/posts/${post._id}/images`)
-    .attach('image', Buffer.from('png'), { filename: 'post.png', contentType: 'image/png' })
+    .attach('image', png, { filename: 'post.png', contentType: 'image/png' })
     .expect(201);
   const imageId = uploaded.body.image._id;
   await send('delete', `/api/posts/${post._id}/images/${imageId}`).expect(200);
@@ -1082,7 +1185,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const favorites = '/api/users/me/favorites/hotels/' + hotel._id;
   assert.equal((await send('post', favorites).expect(201)).body.favorited, true);
   assert.equal((await send('delete', favorites).expect(200)).body.favorited, false);
-  const upload = await manage('post', '/images').attach('file', Buffer.from('png'), { filename: 'hotel.png', contentType: 'image/png' }).expect(201);
+  const upload = await manage('post', '/images').attach('file', png, { filename: 'hotel.png', contentType: 'image/png' }).expect(201);
   await manage('delete', '/images/' + upload.body.images[0]._id).expect(200);
   const spare = await manage('post', '/rooms', { roomName: 'Single', roomType: 'Single', beds: 1, capacity: 1, pricePerNight: 40 }).expect(201);
   await manage('patch', '/rooms/' + spare.body._id, { pricePerNight: 45 }).expect(200);
@@ -1090,6 +1193,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const provider = '/api/admin/providers/hotel/' + hotel._id;
   await asAdmin('patch', provider + '/deactivate').expect(200);
   await asAdmin('patch', provider + '/reactivate').expect(200);
+  await manage('put', '/policies', { cancellationRules: [{ hoursBeforeCheckIn: 12, refundPercentage: 50 }] }).expect(400);
   await manage('put', '/policies', { cancellationRules: [{ hoursBeforeCheckIn: 0, refundPercentage: 50 }] }).expect(200);
   const roomIds = [];
   for (const [i, price] of [75, 95].entries()) {
@@ -1101,6 +1205,27 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const query = new URLSearchParams(stay).toString();
   const available = async () => (await api.get(base + '/rooms/available?' + query).expect(200)).body;
   const search = async () => (await api.get('/api/hotels/search?' + query + '&destination=cairo&rooms=2&guests=4').expect(200)).body.results.some(row => row._id === hotel._id);
+  const findHotel = async filters => {
+    const response = await api.get('/api/hotels/search').query({
+      ...stay, destination: 'cairo', rooms: 2, guests: 4, ...filters,
+    }).expect(200);
+    return response.body.results.find(row => row._id === hotel._id);
+  };
+  assert.equal(await findHotel({ minRating: 1 }), undefined);
+  const reviews = fixture.connection.collection('reviews');
+  const testRatings = await reviews.insertMany([5, 4, 1].map(rating => ({
+    hotelId: new Types.ObjectId(hotel._id), bookingId: new Types.ObjectId(), rating, isHidden: rating === 1,
+  })));
+  try {
+    const result = await findHotel({ minRating: 4.5, minPrice: 75, maxPrice: 75 });
+    assert.equal(result.averageRating, 4.5);
+    assert.equal(result.lowestPrice, 75);
+    assert.equal(await findHotel({ minRating: 4.6 }), undefined);
+    assert.equal(await findHotel({ minPrice: 76 }), undefined);
+    assert.equal(await findHotel({ maxPrice: 74 }), undefined);
+  } finally {
+    await reviews.deleteMany({ _id: { $in: Object.values(testRatings.insertedIds) } });
+  }
   const roomGuests = roomIds.map(roomId => ({ roomId, adults: 1, childrenAges: [7] }));
   const body = { hotelId: hotel._id, roomIds, roomGuests, ...stay, policyAccepted: true };
   const calendarPath = base + '/rooms/calendar?startDate=' + stay.checkIn + '&endDate=' + stay.checkOut;
@@ -1110,12 +1235,24 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   await send('get', base + '/rooms/calendar?startDate=' + stay.checkOut + '&endDate=' + stay.checkIn, undefined, moderator).expect(400);
   assert.equal((await calendar()).filter(slot => slot.status === 'available').length, 6);
   const roomPath = '/rooms/' + roomIds[0];
+  const hold = (input = body, session = owner) => send('post', '/api/hotel-bookings', input, session);
+  const firstNight = { start: date(30), end: date(30) };
+  const secondNight = { start: date(31), end: date(31) };
+  const setRanges = bookableRanges => manage('patch', roomPath, { bookableRanges });
+  await setRanges([firstNight, firstNight]).expect(400);
+  await setRanges([{ start: date(32), end: date(30) }]).expect(400);
+  await setRanges([firstNight]).expect(200);
+  assert.equal(await search(), false);
+  assert.equal((await available()).count, 1);
+  await hold().expect(409);
+  await setRanges([secondNight, firstNight]).expect(200);
+  assert.equal(await search(), true);
+  await setRanges([]).expect(200);
   const range = { date: stay.checkIn, endDate: date(31) };
   const applied = await manage('post', roomPath + '/availability', { ...range, isBlocked: true }).expect(201);
   assert.equal(applied.body.days, 2);
   assert.equal((await calendar()).filter(slot => slot.status === 'blocked').length, 2);
   await manage('patch', roomPath + '/availability', { ...range, isBlocked: false }).expect(200);
-  const hold = (input = body, session = owner) => send('post', '/api/hotel-bookings', input, session);
   await manage('post', '/rooms/' + roomIds[0] + '/availability', { date: stay.checkIn, priceOverride: 85, isBlocked: true }).expect(201);
   await hold().expect(409);
   assert.equal((await available()).count, 1);
@@ -1141,6 +1278,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const heldSlots = (await calendar()).filter(slot => slot.status === 'booked');
   assert.equal(heldSlots.length, 4);
   assert.ok(heldSlots.every(slot => slot.reservationStatus === 'held' && slot.bookingReference === null));
+  await setRanges([firstNight]).expect(409);
   await manage('patch', roomPath, { isActive: false }).expect(409);
   await manage('delete', roomPath).expect(409);
   await manage('post', roomPath + '/availability', { date: date(29), endDate: date(31), isBlocked: true }).expect(409);
@@ -1168,10 +1306,10 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
   const previousKey = process.env.STRIPE_SECRET_KEY;
   const previousWebhook = process.env.STRIPE_WEBHOOK_SECRET;
   const webhookKey = randomUUID();
-  process.env.STRIPE_SECRET_KEY = 'isolated-provider-double';
+  process.env.STRIPE_SECRET_KEY = 'sk_test_fixture';
   process.env.STRIPE_WEBHOOK_SECRET = webhookKey;
   const intentId = 'pi_' + randomUUID();
-  const intent = { id: intentId, amount: 35000, currency: 'usd', metadata: { bookingId: next._id, bookingType: 'hotel' } };
+  const intent = { id: intentId, amount: 35000, currency: 'egp', metadata: { bookingId: next._id, bookingType: 'hotel' } };
   const calls = [];
   let stripeRefundStatus = 'succeeded';
   globalThis.fetch = async (url, init) => {
@@ -1191,7 +1329,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     const created = await send('post', bookPath + '/payments/intent', {}).expect(201);
     const paymentId = created.body.payment._id;
     const payload = JSON.stringify({ id: 'evt_' + randomUUID(), type: 'payment_intent.succeeded',
-      data: { object: { ...intent, status: 'succeeded' } } });
+      data: { object: { ...intent, amount_received: intent.amount, status: 'succeeded' } } });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac('sha256', webhookKey).update(timestamp + '.' + payload).digest('hex');
     const deliver = () => api.post('/api/payments/webhook').set('stripe-signature', 't=' + timestamp + ',v1=' + signature)
@@ -1225,7 +1363,7 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     assert.ok(history.groups.upcoming.some(row => row._id === next._id && row.hotelId.name === hotel.name));
     const quote = (await send('get', bookPath + '/refund-quote').expect(200)).body;
     assert.equal(quote.amount, 175);
-    assert.equal(quote.currency.toUpperCase(), 'USD');
+    assert.equal(quote.currency.toUpperCase(), 'EGP');
     await bookings.updateOne({ _id: new Types.ObjectId(next._id) }, { $set: { checkIn: new Date(date(-1)) } });
     try {
       await send('get', bookPath + '/refund-quote').expect(409);
@@ -1262,6 +1400,8 @@ test('HTL-11/15/16/17/18/21: two-room availability, atomic holds, payment and re
     const review = (await send('post', reviewPath, { rating: 4, comment: 'Enjoyed our stay' }).expect(201)).body;
     const edit = '/api/reviews/' + review._id;
     await send('patch', edit, { rating: 5 }).expect(200);
+    await send('post', edit + '/reply', { text: 'Unauthorized' }).expect(403);
+    await send('post', edit + '/reply', { text: 'Our first reply' }, moderator).expect(201);
     await send('patch', edit + '/reply', { text: 'Thank you for staying.' }, moderator).expect(200);
     const listing = (await api.get(base + '/reviews').expect(200)).body;
     assert.equal(listing.averageRating, 5);
@@ -1296,10 +1436,23 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
   const moderator = await signIn(password);
   const manage = (method, path, body) => send(method, path, body, moderator);
   await manage('patch', airlinePath, { name: 'Scheduled test airline' }).expect(200);
-  await manage('put', airlinePath + '/logo').attach('file', Buffer.from('png'), { filename: 'logo.png', contentType: 'image/png' }).expect(200);
+  await manage('put', airlinePath + '/logo').attach('file', png, { filename: 'logo.png', contentType: 'image/png' }).expect(200);
+  await send('delete', airlinePath + '/logo').expect(403);
+  assert.equal((await manage('delete', airlinePath + '/logo').expect(200)).body.logo, null);
   await manage('put', airlinePath + '/baggage-policy', {
     carryOnAllowanceKg: 8, checkedBaggageAllowanceKg: 23, extraBagPrice: 20, maxExtraBagsPerPassenger: 2,
   }).expect(200);
+  for (const thresholds of [[12], [24, 24]]) {
+    await manage('put', airlinePath + '/cancellation-policy', {
+      rules: thresholds.map(hoursBeforeDeparture => ({ hoursBeforeDeparture, refundPercentage: 50 })),
+      refundPercentageAfterDeparture: 0,
+    }).expect(400);
+  }
+  await send('delete', airlinePath + '/logo').expect(403);
+  assert.equal((await manage('delete', airlinePath + '/logo').expect(200)).body.logo, null);
+  await manage('put', airlinePath + '/baggage-policy', {
+    carryOnAllowanceKg: 8, checkedBaggageAllowanceKg: 23, extraBagPrice: 20, maxExtraBagsPerPassenger: 2, currency: 'EUR',
+  }).expect(400);
   await manage('put', airlinePath + '/cancellation-policy', {
     rules: [{ hoursBeforeDeparture: 720, refundPercentage: 90 }, { hoursBeforeDeparture: 24, refundPercentage: 60 }],
     refundPercentageAfterDeparture: 0,
@@ -1343,6 +1496,23 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
   const infant = { ...adult, firstName: 'Baby', passportNumber: 'TEST101', dateOfBirth: day(-100), extraBagWeightsKg: [] };
   const single = { legs: [leg(first._id)], passengers: [adult] };
   const held = (await send('post', bookingPath + '/hold', single).expect(201)).body;
+  const seatsPath = bookingPath + '/' + held._id + '/seat';
+  const selection = { flightId: first._id, passengerIndex: 0, seatNumber: '1A' };
+  const assignment = { selectedSeats: [selection] };
+  await send('patch', seatsPath, assignment, other).expect(404);
+  await send('patch', seatsPath, { selectedSeats: [selection, selection] }).expect(400);
+  const rival = (await send('post', bookingPath + '/hold', single, other).expect(201)).body;
+  const rivalPath = bookingPath + '/' + rival._id;
+  const races = await Promise.all([send('patch', seatsPath, assignment), send('patch', rivalPath + '/seat', assignment, other)]);
+  assert.deepEqual(races.map(r => r.status).sort(), [200, 409]);
+  await send('post', rivalPath + '/cancel', undefined, other).expect(201);
+  await send('patch', rivalPath + '/seat', assignment, other).expect(409);
+  const assigned = (await send('patch', seatsPath, assignment).expect(200)).body;
+  assert.equal(assigned.selectedSeats[0].seatNumber, '1A');
+  assert.equal(assigned.holdExpiresAt, held.holdExpiresAt);
+  const switched = (await send('patch', bookingPath + '/' + held._id + '/change-flight', { legIndex: 0, flightId: spare._id }).expect(200)).body;
+  assert.equal(switched.selectedSeats.length, 0);
+  await send('patch', bookingPath + '/' + held._id + '/change-flight', { legIndex: 0, flightId: first._id }).expect(200);
   const changed = await send('post', bookingPath + '/' + held._id + '/change-flight', { legIndex: 0, flightId: spare._id }).expect(201);
   assert.equal(changed.body.totalPrice, 140);
   assert.equal(changed.body.policiesAcceptedAt, null);
@@ -1361,7 +1531,21 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
   let rejectStripeRefund = false;
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.STRIPE_SECRET_KEY;
-  process.env.STRIPE_SECRET_KEY = 'isolated-provider-double';
+  const originalWebhook = process.env.STRIPE_WEBHOOK_SECRET;
+  const signingKey = randomUUID();
+  process.env.STRIPE_WEBHOOK_SECRET = signingKey;
+  async function deliverSuccess(payment, overrides = {}, expected = 201) {
+    const intent = intents.get(payment.providerPaymentIntentId);
+    const body = JSON.stringify({
+      id: 'evt_' + randomUUID(), type: 'payment_intent.succeeded',
+      data: { object: { ...intent, amount_received: intent.amount, ...overrides } },
+    });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHmac('sha256', signingKey).update(timestamp + '.' + body).digest('hex');
+    await api.post('/api/payments/webhook').type('application/json')
+      .set('stripe-signature', 't=' + timestamp + ',v1=' + signature).send(body).expect(expected);
+  }
+  process.env.STRIPE_SECRET_KEY = 'sk_test_fixture';
   globalThis.fetch = async (url, init) => {
     const { origin, pathname } = new URL(url);
     assert.equal(origin, 'https://api.stripe.com');
@@ -1397,13 +1581,26 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     };
     const round = await createPayable({ legs: [leg(first._id), leg(last._id)], passengers: [adult, infant] });
     assert.equal(round.totalPrice, 370);
+    await send('patch', bookingPath + '/' + round._id + '/seat', { selectedSeats: [{ ...selection, passengerIndex: 1 }] }).expect(400);
     const path = bookingPath + '/' + round._id;
     const initial = (await send('post', path + '/payments/intent', {}).expect(201)).body.payment;
+    await send('post', path + '/payments/intent', { idempotencyKey: 'second-attempt-different-key' }).expect(409);
+    assert.equal(intents.size, 1);
     const paymentPath = '/api/payments/';
     assert.equal((await send('post', paymentPath + initial._id + '/confirm').expect(201)).body.payment.status, 'failed');
+    const afterFailure = (await send('get', path).expect(200)).body;
+    assert.equal(afterFailure.status, 'held');
+    assert.equal(afterFailure.holdExpiresAt, round.holdExpiresAt);
     const retry = (await send('post', paymentPath + initial._id + '/retry').expect(201)).body.payment;
+    assert.equal(retry.providerPaymentIntentId, initial.providerPaymentIntentId);
+    assert.equal((await send('get', path).expect(200)).body.holdExpiresAt, round.holdExpiresAt);
     intents.get(retry.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + retry._id + '/confirm').expect(201);
+    await deliverSuccess(retry, { amount_received: 1 }, 409);
+    await deliverSuccess(retry, { currency: 'eur' }, 409);
+    await deliverSuccess(retry, { status: 'processing' }, 409);
+    assert.equal((await send('get', path).expect(200)).body.status, 'held');
+    await deliverSuccess(retry);
     const confirmed = (await send('get', path).expect(200)).body;
     assert.equal(confirmed.status, 'confirmed');
     assert.ok(confirmed.bookingReference);
@@ -1415,6 +1612,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     assert.equal(change.payment.amount, 22);
     intents.get(change.payment.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + change.payment._id + '/confirm').expect(201);
+    await deliverSuccess(change.payment);
     const repriced = (await send('get', path).expect(200)).body;
     assert.equal(repriced.totalPrice, 392);
     assert.equal(repriced.legs[0].flightId._id, spare._id);
@@ -1439,11 +1637,13 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const generic = (await send('post', '/api/payments', { bookingType: 'flight', bookingId: separate._id }).expect(201)).body.payment;
     intents.get(generic.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + generic._id + '/confirm').expect(201);
+    await deliverSuccess(generic);
     const separateChange = (await send('post', bookingPath + '/' + separate._id + '/confirmed-changes', {
       legIndex: 0, flightId: spare._id, idempotencyKey: 'flight-change-' + randomUUID(),
     }).expect(201)).body;
     intents.get(separateChange.payment.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + separateChange.payment._id + '/confirm').expect(201);
+    await deliverSuccess(separateChange.payment);
     assert.equal((await send('get', bookingPath + '/' + separate._id).expect(200)).body.totalPrice, 140);
     stripeRefundStatus = 'pending';
     const pendingRefund = (await send('post', bookingPath + '/' + separate._id + '/refunds', { reason: 'Fixture cancellation' }).expect(201)).body;
@@ -1457,6 +1657,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const rejectedPayment = (await send('post', '/api/payments', { bookingId: rejected._id }).expect(201)).body.payment;
     intents.get(rejectedPayment.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + rejectedPayment._id + '/confirm').expect(201);
+    await deliverSuccess(rejectedPayment);
     const rejectedPath = bookingPath + '/' + rejected._id;
     const rejectedQuote = (await send('get', rejectedPath + '/refund-quote').expect(200)).body;
     rejectStripeRefund = true;
@@ -1478,6 +1679,7 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const paid = (await send('post', '/api/payments', { bookingId: nonrefundable._id }).expect(201)).body.payment;
     intents.get(paid.providerPaymentIntentId).status = 'succeeded';
     await send('post', paymentPath + paid._id + '/confirm').expect(201);
+    await deliverSuccess(paid);
     const nonrefundablePath = bookingPath + '/' + nonrefundable._id;
     assert.equal((await send('get', nonrefundablePath + '/refund-quote').expect(200)).body.amount, 0);
     const zero = (await send('post', nonrefundablePath + '/cancel-confirmed', { confirm: true, expectedRefundAmount: 0 }).expect(201)).body;
@@ -1488,10 +1690,15 @@ test('airline scheduling, round-trip booking, payment retry, ticket and full-boo
     const abandoned = await createPayable(single);
     const pending = (await send('post', '/api/payments', { bookingId: abandoned._id }).expect(201)).body.payment;
     await send('post', paymentPath + pending._id + '/cancel').expect(201);
-    assert.equal((await send('get', bookingPath + '/' + abandoned._id).expect(200)).body.status, 'cancelled');
+    const released = (await send('get', bookingPath + '/' + abandoned._id).expect(200)).body;
+    assert.equal(released.status, 'expired');
+    assert.ok(Date.parse(released.holdExpiresAt) <= Date.now());
+    await send('post', paymentPath + pending._id + '/retry').expect(409);
     await manage('post', '/api/flights/' + spare._id + '/cancel').expect(200);
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalWebhook === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+    else process.env.STRIPE_WEBHOOK_SECRET = originalWebhook;
     if (originalKey === undefined) delete process.env.STRIPE_SECRET_KEY;
     else process.env.STRIPE_SECRET_KEY = originalKey;
   }
@@ -1526,7 +1733,7 @@ test('ITN-25 derives consecutive hotel stay and forwards filters to actual Hotel
   }
 });
 
-test('ITN-26 resolves official airport IDs and forwards derived date to actual FlightsService', async () => {
+test('ITN-26 searches from a chosen origin to the first day city with itinerary default dates', async () => {
   const service = fixture.app.get(FlightsService);
   const original = service.search.bind(service);
   let captured;
@@ -1535,30 +1742,24 @@ test('ITN-26 resolves official airport IDs and forwards derived date to actual F
     return original(query);
   };
   try {
-    await send(
-      'get',
-      `/api/itineraries/${trip._id}/flights?fromDayId=${trip.days[1]._id}&toDayId=${trip.days[2]._id}&adults=2`,
-    ).expect(200);
-    assert.equal(captured.departureDate, '2027-01-01');
-    assert.equal(captured.adults, 2);
-    const origin = await fixture.connection
-      .collection('airports')
-      .findOne({ code: 'CAI' });
-    const destination = await fixture.connection
-      .collection('airports')
-      .findOne({ code: 'DXB' });
+    const airports = fixture.connection.collection('airports');
+    const origin = await airports.findOne({ code: 'LHR' });
+    const destination = await airports.findOne({ cityId: trip.days[0].cityId });
+    const path = `/api/itineraries/${trip._id}/flights?originAirportId=${origin._id}`;
+    const oneWay = (await send('get', path + '&adults=2').expect(200)).body;
     assert.equal(captured.originAirportId, String(origin._id));
     assert.equal(captured.destinationAirportId, String(destination._id));
-    await send(
-      'get',
-      `/api/itineraries/${trip._id}/flights?fromDayId=${trip.days[0]._id}&toDayId=${trip.days[1]._id}`,
-    ).expect(400);
-    await send(
-      'get',
-      `/api/itineraries/${trip._id}/flights?fromDayId=${trip.days[1]._id}&toDayId=${trip.days[2]._id}`,
-      undefined,
-      other,
-    ).expect(403);
+    assert.equal(captured.departureDate, trip.days[0].date, 'outbound defaults to the start date');
+    assert.equal(captured.returnDate, undefined);
+    assert.equal(captured.adults, 2);
+    assert.equal(oneWay.context.tripType, 'one-way');
+    const round = (await send('get', path + '&tripType=round-trip').expect(200)).body;
+    assert.equal(captured.returnDate, trip.days.at(-1).date, 'return defaults to the last day');
+    assert.equal(round.context.returnDate, trip.days.at(-1).date);
+    await send('get', path + '&tripType=round-trip&departureDate=2027-02-02&returnDate=2027-02-01').expect(400);
+    await send('get', `/api/itineraries/${trip._id}/flights?originAirportId=${destination._id}`).expect(400);
+    await send('get', `/api/itineraries/${trip._id}/flights`).expect(400);
+    await send('get', path, undefined, other).expect(403);
   } finally {
     service.search = original;
   }
@@ -1658,6 +1859,13 @@ test('Member 6 planner links activity costs, filters public trips by duration, a
   const publicPath = '/api/itineraries/public/';
   assert.equal((await api.get(publicPath + created._id).expect(200)).body.authorName, 'Member Eight Test');
   assert.equal((await api.get(publicPath + 'search?duration=2&sortBy=updatedAt').expect(200)).body.results[0]._id, created._id);
+  for (const q of ['Egypt', 'Dubai', 'Planner']) {
+    const found = await api.get(publicPath + 'search').query({ q, countryCode: 'EG', minDays: 2, maxDays: 2 }).expect(200);
+    assert.ok(found.body.results.some(row => row._id === created._id));
+  }
+  await api.get(publicPath + 'search?minDays=3&maxDays=2').expect(400);
+  const excluded = await api.get(publicPath + 'search?maxDays=1').expect(200);
+  assert.ok(!excluded.body.results.some(row => row._id === created._id));
   assert.equal((await api.get(publicPath + 'search?duration=1').expect(200)).body.pagination.total, 0);
   const clone = (await send('post', root + '/clone', {}, other).expect(201)).body;
   assert.equal(clone.visibility, 'private');

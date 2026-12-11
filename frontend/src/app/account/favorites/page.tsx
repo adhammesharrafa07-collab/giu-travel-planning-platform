@@ -47,7 +47,7 @@ export default function FavoritesPage() {
     finally { setBusyId(''); }
   }
 
-  return <main className="account-workspace"><header className="account-topbar"><Link className="account-brand compact-brand" href="/"><span className="account-brand-mark">✦</span><span><b>GIU Travel</b><small>PLAN WITH PURPOSE</small></span></Link><div className="account-top-actions"><Link className="account-button secondary" href="/hotels">Browse stays</Link><Link className="account-button secondary" href="/account">Account</Link></div></header>
+  return <main className="account-workspace">
     <section className="account-workspace-inner"><Link className="account-back-link" href="/account">← Account</Link><header className="account-page-title"><div><span className="account-kicker">YOUR TRAVEL COLLECTION</span><h1>Favorites</h1><p>Hotels and public itineraries you’ve kept close for a future trip.</p></div></header>
       {error && <div className="account-alert" role="alert">{error}<button className="account-button secondary" onClick={() => void load()}>Try again</button></div>}
       {loading ? <p className="quiet-status" role="status">Loading favorites…</p> : !items.length && !trips.length ? <section className="account-panel"><h2>No favorites yet</h2><p>Save hotels or public itineraries to keep them close for a future trip.</p><div className="account-favorite-actions"><Link className="account-button secondary" href="/hotels">Browse hotels</Link><Link className="account-button secondary" href="/itineraries/explore">Explore itineraries</Link></div></section> : <>

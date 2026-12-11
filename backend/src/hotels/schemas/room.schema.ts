@@ -12,6 +12,8 @@ export class Room {
   @Prop({ required: true, min: 1 }) capacity: number;
   @Prop({ required: true, min: 1 }) beds: number;
   @Prop({ required: true, min: 0.01 }) pricePerNight: number;
+  @Prop({ type: [{ _id: false, start: String, end: String }], default: [] })
+  bookableRanges: { start: string; end: string }[];
   @Prop({ type: [String], default: [] }) amenities: string[];
   @Prop({ type: Boolean, default: true, index: true }) isActive: boolean;
 }

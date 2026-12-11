@@ -70,7 +70,7 @@ export const itineraries = {
     if (demoMode) return preview.list(page, filters ? null : (await traveler()).id!, filters);
     const path = filters ? root + "/public/search" : root;
     const params = query({ page, q: filters?.q ?? "", countryCode: filters?.countryCode ?? "",
-      cityId: filters?.cityId ?? "", duration: filters?.duration || "", sortBy: "updatedAt", limit: 10 });
+      cityId: filters?.cityId ?? "", duration: filters?.duration || "", minDays: filters?.minDays || "", maxDays: filters?.maxDays || "", sortBy: "updatedAt", limit: 10 });
     return request<Result>(path + "?" + params);
   },
   async get(id: string, isPublic: boolean) {

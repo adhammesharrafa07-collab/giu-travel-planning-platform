@@ -33,6 +33,7 @@ import {
   ModeratorAssignment,
   ModeratorAssignmentDocument,
 } from '../admin/schemas/moderator-assignment.schema.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 export function selectRoomsForGuests<
   T extends { capacity: number; pricePerNight: number },
@@ -49,6 +50,30 @@ export function selectRoomsForGuests<
   )
     return null;
   return selected;
+}
+
+export function cheapestQualifyingPrice<T extends { capacity: number; pricePerNight: number }>(
+  available: T[], selected: T[], guests = 1,
+) {
+  // A room outside the largest set can replace its smallest member if
+  // the other rooms still cover the rest of the party.
+  const otherCapacity = selected.slice(0, -1).reduce((sum, room) => sum + room.capacity, 0);
+  let cheapest = Math.min(...selected.map(room => room.pricePerNight));
+  for (const room of available) {
+    if (room.capacity + otherCapacity >= guests) cheapest = Math.min(cheapest, room.pricePerNight);
+  }
+  return cheapest;
+}
+
+function coversStay(ranges: Room['bookableRanges'] | undefined, start: Date, end: Date) {
+  if (!ranges?.length) return true;
+  let next = start.getTime();
+  for (const range of ranges) {
+    if (parseHotelDate(range.start).getTime() > next) return false;
+    next = Math.max(next, parseHotelDate(range.end).getTime() + 86_400_000);
+    if (next >= end.getTime()) return true;
+  }
+  return false;
 }
 
 @Injectable()
@@ -231,6 +256,15 @@ export class HotelsService {
     await this.assertHotelOwner(hotelId, userId);
     if (!Object.keys(dto).length)
       throw new BadRequestException('At least one room field must be supplied');
+    if (dto.bookableRanges) {
+      dto.bookableRanges.sort((a, b) => a.start.localeCompare(b.start));
+      let previous = '';
+      for (const range of dto.bookableRanges) {
+        if (parseHotelDate(range.end) < parseHotelDate(range.start) || range.start <= previous)
+          throw new BadRequestException('Bookable dates must be in order and cannot overlap');
+        previous = range.end;
+      }
+    }
     const roomKey = {
       _id: this.objectId(roomId, 'room'),
       hotelId: this.objectId(hotelId, 'hotel'),
@@ -244,6 +278,15 @@ export class HotelsService {
         )
         .exec();
       if (!room) throw new NotFoundException('Room not found');
+      if (dto.bookableRanges?.length) {
+        const now = new Date();
+        const bookings = await this.connection.collection('hotelbookings').find({
+          'rooms.roomId': room._id, checkOut: { $gt: now },
+          $or: [{ status: 'confirmed' }, { status: 'held', holdExpiresAt: { $gt: now } }],
+        }, { session, projection: { checkIn: 1, checkOut: 1 } }).toArray();
+        if (bookings.some(booking => !coversStay(room.bookableRanges, booking.checkIn, booking.checkOut)))
+          throw new ConflictException('Bookable dates must include existing reservations and active holds');
+      }
       if (dto.isActive === false)
         await this.assertNoReservations(
           [room._id],
@@ -354,6 +397,10 @@ export class HotelsService {
     session: ClientSession,
   ) {
     await this.lockActiveRooms(hotelId, ids, session);
+    const rooms = await this.roomModel.find({ _id: { $in: ids } })
+      .select('bookableRanges').session(session).lean().exec();
+    if (rooms.some(room => !coversStay(room.bookableRanges, start, end)))
+      throw new ConflictException('A room is outside its bookable dates');
     const blocked = await this.availabilityModel
       .exists({
         roomId: { $in: ids },
@@ -482,7 +529,7 @@ export class HotelsService {
       .sort({ roomName: 1, _id: 1 })
       .skip(firstRoom)
       .limit(lastRoom - firstRoom + 1)
-      .select('roomName isActive')
+      .select('roomName isActive bookableRanges')
       .lean()
       .exec();
     const slots = Array.from({ length }, (_, index) => {
@@ -543,6 +590,7 @@ export class HotelsService {
       );
       const blocked =
         !room!.isActive ||
+        !coversStay(room!.bookableRanges, date, new Date(date.getTime() + 86_400_000)) ||
         overrides.some(
           (row) =>
             String(row.roomId) === id && row.date.getTime() === date.getTime(),
@@ -613,8 +661,9 @@ export class HotelsService {
     );
     if (end <= start)
       throw new BadRequestException('Check-out must be after check-in');
-    if (!(await this.roomModel.exists({ _id: roomObjectId, isActive: true })))
-      throw new NotFoundException('Room not found');
+    const room = await this.roomModel.findOne({ _id: roomObjectId, isActive: true }, 'bookableRanges').exec();
+    if (!room) throw new NotFoundException('Room not found');
+    if (!coversStay(room.bookableRanges, start, end)) return false;
     const unavailable = await this.availabilityModel.exists({
       roomId: roomObjectId,
       date: { $gte: start, $lt: end },
@@ -632,7 +681,7 @@ export class HotelsService {
   /** Hotel quotes use the single platform currency required by PAY-04. */
   async getBookingCurrency(hotelId: string): Promise<string> {
     await this.getHotelById(hotelId);
-    return 'USD';
+    return PLATFORM_CURRENCY;
   }
 
   /** Returns one nightly price per date, applying dated inventory overrides. */
@@ -792,16 +841,21 @@ export class HotelsService {
         ? { $in: cityIds, $eq: dto.destination.trim().toLowerCase() }
         : { $in: cityIds };
     }
-    const rating: Record<string, number> = {};
-    if (dto.minRating !== undefined) rating.$gte = dto.minRating;
-    if (dto.starRating !== undefined) rating.$eq = dto.starRating;
-    if (Object.keys(rating).length) hotelFilter.starRating = rating;
+    if (dto.starRating !== undefined) hotelFilter.starRating = dto.starRating;
     if (dto.amenities?.length) hotelFilter.amenities = { $all: dto.amenities };
     const hotels = await this.hotelModel.find(hotelFilter).exec();
 
+    const ratings = await this.connection.collection('reviews').aggregate<{
+      _id: Types.ObjectId; averageRating: number;
+    }>([
+      { $match: { hotelId: { $in: hotels.map(hotel => hotel._id) }, isHidden: { $ne: true } } },
+      { $group: { _id: '$hotelId', averageRating: { $avg: '$rating' } } },
+    ]).toArray();
+    const averages = new Map(ratings.map(row => [String(row._id), row.averageRating]));
     const matches: Array<
       Record<string, unknown> & {
         lowestPrice: number;
+        averageRating: number | null;
         starRating: number;
         name: string;
       }
@@ -811,12 +865,8 @@ export class HotelsService {
         hotelId: hotel._id,
         isActive: true,
       };
-      if (dto.minPrice !== undefined || dto.maxPrice !== undefined) {
-        const price: Record<string, number> = {};
-        if (dto.minPrice !== undefined) price.$gte = dto.minPrice;
-        if (dto.maxPrice !== undefined) price.$lte = dto.maxPrice;
-        roomFilter.pricePerNight = price;
-      }
+      const averageRating = averages.get(String(hotel._id)) ?? null;
+      if (dto.minRating !== undefined && (averageRating === null || averageRating < dto.minRating)) continue;
 
       const rooms = await this.roomModel.find(roomFilter).exec();
       const availableRooms = [];
@@ -834,16 +884,17 @@ export class HotelsService {
         dto.guests,
       );
       if (!selectedRooms) continue;
+      const lowestPrice = cheapestQualifyingPrice(availableRooms, selectedRooms, dto.guests);
+      if (dto.minPrice !== undefined && lowestPrice < dto.minPrice) continue;
+      if (dto.maxPrice !== undefined && lowestPrice > dto.maxPrice) continue;
       const hotelData = hotel.toObject() as unknown as Record<string, unknown>;
       matches.push({
         ...hotelData,
         rooms: selectedRooms,
         availableRoomCount: availableRooms.length,
         roomsRequired: roomsNeeded,
-        lowestPrice: selectedRooms.reduce(
-          (sum, room) => sum + room.pricePerNight,
-          0,
-        ),
+        lowestPrice,
+        averageRating,
         name: hotel.name,
         starRating: hotel.starRating,
       });
@@ -853,8 +904,11 @@ export class HotelsService {
     matches.sort((a, b) => {
       if (dto.sortBy === 'price')
         return (a.lowestPrice - b.lowestPrice) * direction;
-      if (dto.sortBy === 'rating')
-        return (a.starRating - b.starRating) * direction;
+      if (dto.sortBy === 'rating') {
+        if (a.averageRating === null) return b.averageRating === null ? a.name.localeCompare(b.name) : 1;
+        if (b.averageRating === null) return -1;
+        return (a.averageRating - b.averageRating) * direction || a.name.localeCompare(b.name);
+      }
       return a.name.localeCompare(b.name) * direction;
     });
     const total = matches.length;
@@ -873,6 +927,9 @@ export class HotelsService {
   ) {
     await this.assertHotelOwner(hotelId, userId);
     const fields: Record<string, unknown> = {};
+    // HTL-09: check-in/check-out times are part of the hotel's policies.
+    if (dto.checkInTime !== undefined) fields.checkInTime = dto.checkInTime;
+    if (dto.checkOutTime !== undefined) fields.checkOutTime = dto.checkOutTime;
     if (dto.cancellationPolicy !== undefined)
       fields['policies.cancellationPolicy'] = dto.cancellationPolicy;
     if (dto.cancellationRules !== undefined) {

@@ -34,8 +34,11 @@ import { HotelBooking, HotelBookingDocument, HotelBookingStatus } from '../hotel
 import { PaymentBookingType } from './schemas/payment.schema.js';
 import { FlightChange, FlightChangeDocument, FlightChangeStatus } from '../flight-bookings/schemas/flight-change.schema.js';
 import { RefundsService } from '../refunds/refunds.service.js';
+import { PLATFORM_CURRENCY } from '../common/currency.js';
 
 interface StripePaymentIntent {
+  amount_received?: number;
+  livemode?: boolean;
   id: string;
   client_secret: string;
   status: string;
@@ -46,6 +49,7 @@ interface StripePaymentIntent {
 }
 
 interface StripeEvent {
+  livemode?: boolean;
   id: string;
   type: string;
   data: { object: {
@@ -92,6 +96,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    // A shared-database smoke run must not advance unrelated reservations.
+    if (process.env.ISOLATED_SMOKE_RUN === 'true') return;
     this.expiryTimer = setInterval(() => {
       void this.cancelExpiredPaymentIntents().catch((error: unknown) => {
         console.error('Unable to cancel payment intents for expired booking holds:', error);
@@ -120,16 +126,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       : this.flightBookingsService.markPaid(bookingId, paymentId);
   }
 
-  private async markBookingPaymentFailed(type: PaymentBookingType, bookingId: string) {
-    return type === PaymentBookingType.HOTEL
-      ? this.hotelBookingsService.markPaymentFailed(bookingId)
-      : this.flightBookingsService.markPaymentFailed(bookingId);
-  }
-
   private async cancelExpiredPaymentIntents() {
     await this.hotelBookingsService.sweepExpiredHolds();
     const pending = await this.paymentModel.find({
-      status: PaymentStatus.PROCESSING,
+      status: { $in: [PaymentStatus.PROCESSING, PaymentStatus.FAILED] },
       providerPaymentIntentId: { $type: 'string' },
     }).exec();
     for (const payment of pending) {
@@ -166,11 +166,10 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
             { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams() },
           );
         }
-        const cancelled = await this.paymentModel.updateOne(
-          { _id: payment._id, status: PaymentStatus.PROCESSING },
+        await this.paymentModel.updateOne(
+          { _id: payment._id, status: payment.status },
           { $set: { status: PaymentStatus.CANCELLED, failedAt: new Date(), failureMessage: 'Booking hold expired' } },
         ).exec();
-        if (cancelled.modifiedCount) await this.markBookingPaymentFailed(type, String(payment.bookingId));
       } catch (error) {
         console.error(`Unable to cancel expired payment intent for payment ${String(payment._id)}:`, error);
       }
@@ -216,6 +215,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
     const idempotencyKey = dto.idempotencyKey ?? `booking-${bookingId}-${userId}`;
     let payment = await this.paymentModel.findOne({ idempotencyKey }).exec();
+    if (booking.paymentId && String(booking.paymentId) !== String(payment?._id)) {
+      throw new ConflictException('This booking already has a payment attempt. Resume it from your booking.');
+    }
     if (payment) {
       if (String(payment.bookingId) !== bookingId || String(payment.userId) !== userId || this.bookingType(payment) !== bookingType) {
         throw new ConflictException('Idempotency key has already been used');
@@ -239,7 +241,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     const total = bookingType === PaymentBookingType.HOTEL
       ? Number((booking as HotelBookingDocument).quotedTotal)
       : Number((booking as FlightBookingDocument).totalPrice);
-    const currency = booking.currency ?? 'USD';
+    const currency = booking.currency ?? PLATFORM_CURRENCY;
+    if (currency !== PLATFORM_CURRENCY) throw new ConflictException(`Booking currency must be ${PLATFORM_CURRENCY}`);
     const appliedPolicy = bookingType === PaymentBookingType.HOTEL
       ? (booking as HotelBookingDocument).cancellationPolicySnapshot ?? {}
       : (booking as FlightBookingDocument).policiesSnapshot ?? {};
@@ -269,11 +272,11 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       await payment.save();
       const linked = bookingType === PaymentBookingType.HOTEL
         ? await this.hotelBookingModel.updateOne(
-            { _id: booking._id, status: HotelBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+            { _id: booking._id, paymentId: null, status: HotelBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
             { $set: { paymentId: payment._id } },
           ).exec()
         : await this.bookingModel.updateOne(
-            { _id: booking._id, status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
+            { _id: booking._id, paymentId: null, status: FlightBookingStatus.HELD, holdExpiresAt: { $gt: new Date() } },
             { $set: { paymentId: payment._id } },
           ).exec();
       if (!linked.modifiedCount) {
@@ -289,7 +292,6 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       payment.failedAt = new Date();
       payment.failureMessage = error instanceof Error ? error.message : 'Payment provider request failed';
       await payment.save();
-      await this.markBookingPaymentFailed(bookingType, String(booking._id));
       if (error instanceof HttpException) throw error;
       throw new ServiceUnavailableException('Payment provider is unavailable');
     }
@@ -368,7 +370,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       _id: new Types.ObjectId(paymentId), userId: new Types.ObjectId(userId),
     }).exec();
     if (!payment) throw new NotFoundException('Payment not found');
-    if (payment.status === PaymentStatus.SUCCEEDED) return payment;
+    if ([PaymentStatus.SUCCEEDED, PaymentStatus.REFUNDED, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.CANCELLED].includes(payment.status)) return payment;
     if (!payment.providerPaymentIntentId) throw new ConflictException('Payment has no provider intent');
 
     const intent = await this.getStripeIntent(payment.providerPaymentIntentId);
@@ -381,32 +383,17 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         payment.failedAt = new Date();
         await payment.save();
         if (payment.purpose === PaymentPurpose.FLIGHT_CHANGE && payment.flightChangeId) await this.flightBookingsService.failConfirmedFlightChange(String(payment.flightChangeId));
-        await this.markBookingPaymentFailed(this.bookingType(payment), String(payment.bookingId));
       }
       return { payment, providerStatus: intent.status };
     }
 
-    if (payment.purpose === PaymentPurpose.FLIGHT_CHANGE && payment.flightChangeId) {
-      await this.handleSucceededIntent(payment, intent, `confirm-${payment.providerPaymentIntentId}`);
-      return payment;
-    }
-    try {
-      await this.markBookingPaid(this.bookingType(payment), String(payment.bookingId), String(payment._id));
-    } catch (error) {
-      await this.refundLatePayment(payment, `confirm-${payment.providerPaymentIntentId}`);
-      if (error instanceof HttpException && error.getStatus() !== 409) throw error;
-      return payment;
-    }
-    payment.status = PaymentStatus.SUCCEEDED;
-    payment.paidAt = new Date();
-    await payment.save();
-    await this.notifyPaymentSuccess(payment);
-    return payment;
+    // PAY-01: only a signed webhook may consume inventory and issue a reference.
+    return { payment, providerStatus: intent.status };
   }
 
   async handleStripeWebhook(rawBody: Buffer, signature: string) {
     const event = this.verifyStripeEvent(rawBody, signature);
-    if (!event.id || !event.type) throw new BadRequestException('Invalid Stripe event payload');
+    if (event?.livemode || !event?.id || !event.type) throw new BadRequestException('Invalid Stripe event payload');
     let webhookEvent = await this.webhookEventModel.findOne({ eventId: event.id }).exec();
     if (webhookEvent?.processedAt) return { received: true, duplicate: true };
     const now = new Date();
@@ -437,17 +424,15 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
         const payment = await this.paymentModel.findOne({ providerPaymentIntentId: object.id }).exec();
         if (payment && event.type === 'payment_intent.succeeded') {
           await this.handleSucceededIntent(payment, object as StripePaymentIntent, event.id);
-        } else if (payment && ['payment_intent.payment_failed', 'payment_intent.canceled'].includes(event.type)) {
-        if (payment.status !== PaymentStatus.SUCCEEDED) {
+        } else if (payment && ['payment_intent.payment_failed', 'payment_intent.canceled'].includes(event.type)
+          && [PaymentStatus.PROCESSING, PaymentStatus.PENDING].includes(payment.status)) {
           payment.status = event.type.endsWith('.canceled') ? PaymentStatus.CANCELLED : PaymentStatus.FAILED;
           payment.failureCode = object.last_payment_error?.code ?? null;
           payment.failureMessage = object.last_payment_error?.message ?? null;
           payment.failedAt = new Date();
           await payment.save();
           if (payment.purpose === PaymentPurpose.FLIGHT_CHANGE && payment.flightChangeId) await this.flightBookingsService.failConfirmedFlightChange(String(payment.flightChangeId));
-          await this.markBookingPaymentFailed(this.bookingType(payment), String(payment.bookingId));
         }
-      }
       }
       webhookEvent.processedAt = new Date();
       webhookEvent.processingAt = null;
@@ -461,8 +446,11 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleSucceededIntent(payment: PaymentDocument, intent: StripePaymentIntent, eventId: string) {
+    if (intent.status !== 'succeeded' || intent.amount_received !== intent.amount) {
+      throw new ConflictException('Payment has not been received in full');
+    }
     this.validateIntent(payment, intent);
-    if (payment.status === PaymentStatus.SUCCEEDED || payment.status === PaymentStatus.REFUNDED) return;
+    if ([PaymentStatus.SUCCEEDED, PaymentStatus.REFUNDED, PaymentStatus.PARTIALLY_REFUNDED].includes(payment.status)) return;
     if (payment.purpose === PaymentPurpose.FLIGHT_CHANGE && payment.flightChangeId) {
       try {
         await this.flightBookingsService.applyConfirmedFlightChange(String(payment.flightChangeId), String(payment._id));
@@ -478,7 +466,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     }
     try {
       await this.markBookingPaid(this.bookingType(payment), String(payment.bookingId), String(payment._id));
-    } catch {
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
       const type = this.bookingType(payment);
       const current = await this.bookingForPayment(type, String(payment.bookingId));
       const confirmedStatus = type === PaymentBookingType.HOTEL
@@ -501,7 +490,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   private async refundLatePayment(payment: PaymentDocument, eventId: string) {
     const refundIdempotencyKey = `late-payment-${payment.providerPaymentIntentId}`;
-    const existing = await this.refundModel.findOne({ reason: refundIdempotencyKey }).exec();
+    const reason = payment.purpose === PaymentPurpose.FLIGHT_CHANGE
+      ? `flight_change:${refundIdempotencyKey}` : refundIdempotencyKey;
+    const existing = await this.refundModel.findOne({ reason }).exec();
     if (existing?.status === RefundStatus.SUCCEEDED) return;
     const refund = existing ?? await this.refundModel.create({
       paymentId: payment._id,
@@ -510,7 +501,7 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       amount: payment.amount,
       currency: payment.currency,
       status: RefundStatus.PROCESSING,
-      reason: payment.purpose === PaymentPurpose.FLIGHT_CHANGE ? `flight_change:${refundIdempotencyKey}` : refundIdempotencyKey,
+      reason,
       appliedPolicy: payment.appliedPolicy,
     });
     const result = await this.stripeRequest<{ id: string; status: string }>('/v1/refunds', {
@@ -616,6 +607,8 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   private validateIntent(payment: PaymentDocument, intent: StripePaymentIntent) {
     if (
+      intent.livemode || intent.id !== payment.providerPaymentIntentId ||
+      typeof intent.currency !== 'string' ||
       intent.amount !== this.toMinorUnits(payment.amount, payment.currency) ||
       intent.currency.toLowerCase() !== payment.currency.toLowerCase() ||
       intent.metadata?.bookingId !== String(payment.bookingId) ||
@@ -654,14 +647,22 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
     }
     if (payment.purpose === PaymentPurpose.FLIGHT_CHANGE) throw new ConflictException('Start a new flight change request to retry this fare difference');
     const type = this.bookingType(payment);
-    if (type === PaymentBookingType.HOTEL) {
-      await this.hotelBookingsService.reholdFailedBookingForRetry(String(payment.bookingId), userId);
-    } else {
-      await this.flightBookingsService.reholdFailedBookingForRetry(String(payment.bookingId), userId);
+    // Keep the same PaymentIntent and inventory deadline throughout retries.
+    const booking = await this.bookingForPayment(type, String(payment.bookingId));
+    if (!booking || booking.status !== 'held' || booking.holdExpiresAt <= new Date() ||
+        String(booking.paymentId) !== paymentId || !payment.providerPaymentIntentId) {
+      throw new ConflictException('The original payment hold has ended');
     }
-    return this.createIntent(String(payment.bookingId), userId, {
-      idempotencyKey: `retry-${String(payment._id)}-${randomUUID()}`,
-    }, type);
+    const intent = await this.getStripeIntent(payment.providerPaymentIntentId);
+    this.validateIntent(payment, intent);
+    if (intent.status !== 'requires_payment_method') throw new ConflictException('This payment cannot be retried');
+    const updated = await this.paymentModel.findOneAndUpdate(
+      { _id: payment._id, status: PaymentStatus.FAILED },
+      { $set: { status: PaymentStatus.PROCESSING, failureMessage: null, failureCode: null, failedAt: null } },
+      { returnDocument: 'after' },
+    ).exec();
+    if (!updated) throw new ConflictException('Payment state changed. Refresh your booking.');
+    return { payment: updated, clientSecret: intent.client_secret };
   }
 
   async getBookingPolicies(type: string, bookingId: string, userId: string) {
@@ -756,7 +757,9 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
 
   private async stripeRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const secret = this.configService.get<string>('STRIPE_SECRET_KEY');
-    if (!secret) throw new ServiceUnavailableException('Stripe is not configured');
+    if (!secret || !/^(sk|rk)_test_/.test(secret) || !this.configService.get<string>('STRIPE_WEBHOOK_SECRET')) {
+      throw new ServiceUnavailableException('Configure a Stripe test key and webhook signing secret');
+    }
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${secret}`);
     const response = await fetch(`https://api.stripe.com${path}`, {

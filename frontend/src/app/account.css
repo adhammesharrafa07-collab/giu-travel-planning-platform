@@ -23,3 +23,9 @@
 .account-favorites-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.account-favorite-card{overflow:hidden;padding:0}.account-favorite-card>img{display:block;width:100%;height:180px;object-fit:cover;background:#fbedf3}.account-favorite-card>div{padding:18px}.account-favorite-card h2{font:700 16px Manrope;margin:6px 0}.account-favorite-card p{font-size:10px;color:#887987;line-height:1.6}.account-favorite-actions{display:flex;gap:8px;margin-top:14px}.account-favorite-actions .account-button{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.account-alert .account-button{margin-top:8px}@media(max-width:700px){.account-favorites-grid{grid-template-columns:1fr}.account-favorite-card>img{height:160px}}
 .account-form-note a,.account-notice a{color:#944569;font-weight:700}
 .account-favorites-heading{margin:24px 0 12px;color:#67475a;font:700 18px Manrope}
+
+@media (max-width: 480px) {
+  .account-topbar { height: auto; min-height: 60px; flex-wrap: wrap; gap: 8px; padding-block: 10px; }
+  .account-topbar > * { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .account-topbar .account-button { white-space: normal; }
+}
