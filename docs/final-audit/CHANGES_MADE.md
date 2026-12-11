@@ -56,3 +56,22 @@ Scope: only the changes made in this audit session. The branch already had many 
 | HTL-20 | Reservations showed "NaN nights" | Night count from the date part only; plurals | `components/member4/hotel-experience.tsx` |
 
 New scripts: `backend/scripts/ui-fixture.mjs`, `ui-flows.mjs` (35 Chrome flows), `ui-crawl.mjs`, `evaluation-files.mjs` and `evaluation-seed.mjs` (seed, reset, wipe and re-apply for the evaluation Seed List, with `eval:*` npm scripts). Seed output goes to the git-ignored `evaluation/` folder.
+
+## Third pass: Luxor reference data and evaluation rehearsal (2026-12-11, evening)
+
+| Area | Problem found | Fix | Files |
+| --- | --- | --- | --- |
+| REF | The updated official Mock Data workbook adds Luxor (`luxor`) and Luxor Airport (`LXR`); the checked-in CSVs still had the old 8 rows, so the seed used Dubai as a stand-in | Rows added exactly as in the workbook; `.env` no longer sets `EVAL_SECOND_CITY`/`EVAL_SECOND_AIRPORT` | `backend/data/reference/Airports.csv`, `Cities.csv`, `backend/.env` (local) |
+| REF | The workbook spells LXR's `city_id` "Luxor" while the city's ID is "luxor"; the importer rejected or mis-linked it | City references are resolved to the official city ID ignoring case (importer, dry-run validation, member8 fixture) | `backend/scripts/seed.mjs`, `backend/scripts/member8-fixture.mjs` |
+| ITN | The itinerary city picker is a static mirror of Cities.csv and had no Luxor | Luxor added | `frontend/src/features/itineraries/model.ts` |
+| ACC-06, GEN | A database error while checking the session (seen live: Atlas SRV lookup `EBADRESP`) answered 401 "Invalid or expired token", which signs a valid user out | Token problems stay 401; a failed session lookup is logged and answered 503; new unit test | `backend/src/common/guards/jwt-auth.guard.ts`, `.spec.ts` |
+| FLT-22 | Losing the race for the last seat answered 400, while a taken hotel room answers 409 | 409 Conflict (same message) | `backend/src/flights/flights.service.ts` |
+| Eval | `eval:reapply` signed in as U1 to warm the FX cache, which (one session per account) would sign the evaluator's U1 browser out | Uses the extra traveler T01 and its own private "FX check" itinerary | `backend/scripts/evaluation-seed.mjs` |
+| Eval | Atlas SRV lookups fail intermittently on the local network | Eval scripts honour `MONGODB_DNS_SERVERS` like the backend; `.env` sets `8.8.8.8,1.1.1.1` | `evaluation-seed.mjs`, `evaluation-dryrun.mjs`, `backend/.env` (local) |
+| BUILD | A second production build could not run beside `next dev` | Optional `NEXT_DIST_DIR`; `.next-*/` ignored by git and ESLint | `frontend/next.config.ts`, `.gitignore`, `frontend/eslint.config.mjs` |
+
+New: `backend/scripts/evaluation-dryrun.mjs` (`npm run eval:dryrun`) plays the evaluator's scenarios against a seeded database with real Stripe test payments and refunds; `npm run eval:verify` (read-only check of every Seed List row, including Stripe). The UI suites take `E2E_API`/`E2E_SITE` instead of fixed ports. New runbook: [EVALUATION_DAY.md](EVALUATION_DAY.md).
+
+| Area | Problem found | Fix | Files |
+| --- | --- | --- | --- |
+| HTL-11, ITN-25, GEN-16 | Hotel search made several sequential database round trips per room (room lookup, blocked nights, booked nights) and one room query per hotel: 28.9 s for 17 Cairo hotels on Atlas, so the UI timed out | One room query for all matching hotels and one `distinct` query each for blocked and booked nights; the same availability rules applied in memory. 0.72 s for the same search and the same results | `backend/src/hotels/hotels.service.ts` |

@@ -7,7 +7,7 @@ export const countries = [
 export const cities = [
   ["cairo", "Cairo", "EG"], ["dubai", "Dubai", "AE"], ["london", "London", "GB"],
   ["new_york", "New York", "US"], ["paris", "Paris", "FR"], ["tokyo", "Tokyo", "JP"],
-  ["riyadh", "Riyadh", "SA"], ["frankfurt", "Frankfurt", "DE"],
+  ["riyadh", "Riyadh", "SA"], ["frankfurt", "Frankfurt", "DE"], ["luxor", "Luxor", "EG"],
 ] as const;
 export const currencies = [...new Set(countries.map((country) => country[2]))];
 export const cityName = (id: string) => cities.find(([code]) => code === id)?.[1] ?? id;

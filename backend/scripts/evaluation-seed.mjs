@@ -4,6 +4,7 @@
 //   node scripts/evaluation-seed.mjs reset   --date YYYY-MM-DD --confirm-db <database name>   (wipe + seed)
 //   node scripts/evaluation-seed.mjs wipe    --confirm-db <database name>
 //   node scripts/evaluation-seed.mjs reapply --confirm-db <database name> [--only lock,hold,session]
+//   node scripts/evaluation-seed.mjs verify                                   (read-only check of every Seed List row)
 //
 // --date is the evaluation day D; every date in the Seed List is relative to it (D+5, D+9, ...).
 // Everything is created through the running backend API (E2E_API, default http://localhost:3001),
@@ -21,7 +22,7 @@
 // Output (git-ignored): <repo>/evaluation/credentials.md and <repo>/evaluation/seed-report.md.
 // Env: MONGODB_URI, ADMIN_EMAIL, ADMIN_PASSWORD, STRIPE_SECRET_KEY (test), STRIPE_WEBHOOK_SECRET,
 //      optional EVAL_PASSWORD (otherwise one is generated and kept in evaluation/credentials.md),
-//      optional EVAL_SECOND_CITY / EVAL_SECOND_AIRPORT (default luxor / LXR).
+//      optional EVAL_SECOND_CITY / EVAL_SECOND_AIRPORT (default luxor / LXR, from the official Mock Data workbook; leave unset).
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +30,8 @@ import mongoose from 'mongoose';
 
 const [command, ...rest] = process.argv.slice(2);
 const arg = (name) => { const i = rest.indexOf('--' + name); return i >= 0 ? rest[i + 1] : undefined; };
-if (!['seed', 'reset', 'wipe', 'reapply'].includes(command)) {
-  console.error('Usage: node scripts/evaluation-seed.mjs <seed|reset|wipe|reapply> [--date YYYY-MM-DD] --confirm-db <database name>');
+if (!['seed', 'reset', 'wipe', 'reapply', 'verify'].includes(command)) {
+  console.error('Usage: node scripts/evaluation-seed.mjs <seed|reset|wipe|reapply|verify> [--date YYYY-MM-DD] --confirm-db <database name>');
   process.exit(1);
 }
 
@@ -41,13 +42,15 @@ const FILES = OUT + 'test-files/';
 const SECOND_CITY = process.env.EVAL_SECOND_CITY ?? 'luxor';
 const SECOND_AIRPORT = process.env.EVAL_SECOND_AIRPORT ?? 'LXR';
 const DAY_MS = 86_400_000;
+// F4/F6/F12 must not share F1's route (CAI -> second city). DXB is the usual stand-in for Luxor, so they fly to CDG then.
+const OTHER_AIRPORT = SECOND_AIRPORT === 'DXB' ? 'CDG' : 'DXB';
 
 // ---------------------------------------------------------------- safety checks
 const uri = process.env.MONGODB_URI;
 if (!uri) throw new Error('MONGODB_URI is required');
 const dbName = decodeURIComponent(new URL(uri.replace(/^mongodb\+srv:/, 'http:').replace(/^mongodb:/, 'http:')).pathname.slice(1));
 if (!dbName) throw new Error('MONGODB_URI must name a database');
-if (arg('confirm-db') !== dbName) {
+if (command !== 'verify' && arg('confirm-db') !== dbName) {
   throw new Error(`Refusing to change data: pass --confirm-db ${dbName} to confirm the target database.`);
 }
 if (['seed', 'reset', 'reapply'].includes(command)) {
@@ -55,6 +58,9 @@ if (['seed', 'reset', 'reapply'].includes(command)) {
   if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) throw new Error('ADMIN_EMAIL and ADMIN_PASSWORD (the seeded admin, row A1) are required');
 }
 
+// Optional public resolvers for Atlas SRV lookups when the local DNS gives Node bad answers (same as the backend).
+const dnsServers = process.env.MONGODB_DNS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean);
+if (dnsServers?.length) (await import('node:dns')).setServers(dnsServers);
 const db = await mongoose.createConnection(uri).asPromise();
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 
@@ -240,6 +246,23 @@ async function reapply(only) {
     const r = await db.collection('users').updateOne({ email: manifest.accounts.U2, sessionId: { $ne: null } }, { $set: { lastActivityAt: new Date(Date.now() - 31 * 60000) } });
     done.push(r.modifiedCount ? 'S1 U2 session idle for 31 minutes' : 'S1 skipped: U2 has no active session - sign U2 in first, then re-run with --only session');
   }
+  if (want('fx')) {
+    // FX1: today's FXRatesAPI snapshot cached in the database (the cache is per UTC day).
+    // The backend keeps one session per account, so this signs in the extra traveler T01 (never one of the
+    // evaluator's browser accounts) and converts a 1 USD entry on T01's own private "FX check" itinerary.
+    const t01 = new Client('T01'); await t01.login(manifest.accounts.T01, password);
+    let fxId = manifest.ids.FXCHK;
+    if (!fxId || !(await db.collection('itineraries').findOne({ _id: oid(fxId) }))) {
+      const it = await t01.call('POST', '/itineraries', { title: 'FX check', countryCodes: ['EG'], startDate: new Date(Date.now() + 90 * DAY_MS).toISOString().slice(0, 10) });
+      const state = await t01.call('POST', `/itineraries/${idOf(it)}/days`, { cityId: 'cairo', notes: 'FX check' });
+      const dayId = (state.days ?? (await t01.call('GET', `/itineraries/${idOf(it)}`)).days)[0]._id;
+      await t01.call('POST', `/itineraries/${idOf(it)}/days/${dayId}/budgets`, { category: 'food', description: 'FX check', amount: 1, currency: 'USD' });
+      fxId = idOf(it);
+      await manifestCol.updateOne({ _id: 'manifest' }, { $set: { 'ids.FXCHK': fxId } });
+    }
+    const summary = await t01.call('GET', `/itineraries/${fxId}/budget-summary?currency=EGP`);
+    done.push(`FX1 rates cached: rate date ${summary.exchangeRate?.rateDate}, fetched ${summary.exchangeRate?.fetchedAt} (USD = ${summary.rates?.USD} EGP)`);
+  }
   console.log('Re-applied:\n- ' + done.join('\n- '));
 }
 
@@ -256,7 +279,7 @@ async function seed() {
   // REF / CFG: official reference data must already be imported.
   const airports = Object.fromEntries((await db.collection('airports').find({}).toArray()).map((a) => [a.code, a]));
   const cities = new Set((await db.collection('cities').find({}).toArray()).map((c) => c.cityId));
-  const missing = [['airport', 'CAI'], ['airport', 'DXB'], ['airport', 'LHR'], ['airport', 'HND'], ['airport', 'RUH'], ['airport', 'FRA'], ['airport', SECOND_AIRPORT], ['city', 'cairo'], ['city', SECOND_CITY]]
+  const missing = [['airport', 'CAI'], ['airport', 'DXB'], ['airport', 'LHR'], ['airport', 'HND'], ['airport', 'RUH'], ['airport', 'FRA'], ['airport', OTHER_AIRPORT], ['airport', SECOND_AIRPORT], ['city', 'cairo'], ['city', SECOND_CITY]]
     .filter(([kind, code]) => (kind === 'airport' ? !airports[code] : !cities.has(code)));
   if (missing.length) {
     throw new Error(`The official reference datasets are missing ${missing.map(([k, c]) => `${k} ${c}`).join(', ')}. ` +
@@ -349,15 +372,15 @@ async function seed() {
   const F1 = await flight('F1', M1, AL1, 'CAI', SECOND_AIRPORT, dPlus(5), '08:00', 65, [economy(30, 1000), business(8, 2000)]);
   const F2 = await flight('F2', M1, AL1, SECOND_AIRPORT, 'CAI', dPlus(9), '18:00', 65, [economy(30, 1000), business(8, 2000)]);
   const F3 = await flight('F3', M1, AL1, 'CAI', 'RUH', dPlus(12), '11:00', 150, [economy(1, 2500)]);
-  const F4 = await flight('F4', M1, AL1, 'CAI', 'DXB', dPlus(5), '10:00', 230, [economy(30, 1000), business(8, 3000)]);
+  const F4 = await flight('F4', M1, AL1, 'CAI', OTHER_AIRPORT, dPlus(5), '10:00', 270, [economy(30, 1000), business(8, 3000)]);
   const F5 = await flight('F5', M1, AL1, 'CAI', 'FRA', dPlus(14), '09:30', 270, [economy(30, 4000)]);
-  const F6 = await flight('F6', M1, AL1, 'CAI', 'DXB', dPlus(3), '07:00', 230, [economy(30, 1000)]);
+  const F6 = await flight('F6', M1, AL1, 'CAI', OTHER_AIRPORT, dPlus(3), '07:00', 270, [economy(30, 1000)]);
   const F7 = await flight('F7', M1, AL1, 'CAI', 'HND', dPlus(20), '23:15', 735, [economy(30, 9000)]);
   const F8 = await flight('F8', M2, AL2, 'RUH', 'CAI', dPlus(10), '13:00', 150, [economy(30, 2200)]);
   const F9 = await flight('F9', M5, AL4, 'CAI', 'LHR', dPlus(7), '12:00', 330, [economy(30, 5000)]);
   const F10 = await flight('F10', M2, AL2, 'DXB', 'CAI', dPlus(5), '09:00', 215, [economy(30, 1100)]);
   const F11 = await flight('F11', M2, AL2, 'CAI', 'DXB', dPlus(8), '16:00', 230, [economy(30, 1100)]);
-  const F12 = await flight('F12', M1, AL1, 'CAI', 'DXB', dPlus(6), '10:00', 230, [economy(30, 1000), business(8, 3000)]);
+  const F12 = await flight('F12', M1, AL1, 'CAI', OTHER_AIRPORT, dPlus(6), '10:00', 270, [economy(30, 1000), business(8, 3000)]);
   await saveManifest();
 
   // Hotels: policies, photos, rooms
@@ -389,7 +412,7 @@ async function seed() {
   const FB6 = await flightHold(U1, F6, pU1); await pay(U1, 'flight', idOf(FB6));
   // F6 departed in the past; the backend's departure sweep marks it Departed (and FB6 as past).
   const f6Departure = new Date(localIso(pastDay(4), '07:00', tz('CAI')));
-  await db.collection('flights').updateOne({ _id: oid(idOf(F6)) }, { $set: { departureTime: f6Departure, arrivalTime: new Date(f6Departure.getTime() + 230 * 60000), departureLocalDate: pastDay(4), status: 'departed' } });
+  await db.collection('flights').updateOne({ _id: oid(idOf(F6)) }, { $set: { departureTime: f6Departure, arrivalTime: new Date(f6Departure.getTime() + 270 * 60000), departureLocalDate: pastDay(4), status: 'departed' } });
   // FB7: U2's hold with a PaymentIntent that expired (older than 10 minutes); the backend releases the
   // seats and cancels the PaymentIntent in Stripe.
   const FB7 = await flightHold(U2, F12, pU2);
@@ -457,7 +480,8 @@ async function seed() {
   for (const [i, author] of luxorAuthors.entries()) {
     const key = 'P' + (i + 4);
     P[key] = await post(clients[author], { title: `${luxorTitles[i]} - Luxor`, content: `Our Luxor tip: ${luxorTitles[i].toLowerCase()}. Go early, carry water and agree prices before you start.`, tags: ['luxor', 'egypt'], status: 'published' });
-    const likers = pool.filter((k) => k !== author).slice(0, scores[i]);
+    // C3 (row MOD1) is added to P6 below, so P6 gets one like fewer to keep every score distinct.
+    const likers = pool.filter((k) => k !== author).slice(0, scores[i] - (key === 'P6' ? 1 : 0));
     for (const liker of likers) await clients[liker].call('POST', `/posts/${idOf(P[key])}/like`);
     // Publication dates step back a day per post so P13 and P14 differ.
     const when = new Date(Date.now() - (i + 1) * DAY_MS);
@@ -557,7 +581,7 @@ async function seed() {
     ...Object.entries({ F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12 }).map(([k, f]) => `| ${k} | ${f.flightNumber} · ${manifest.flights[k]} |`),
     `| F7 times | departs ${localIso(dPlus(20), '23:15', tz('CAI'))} local (Africa/Cairo) = ${fx7.departureTime.toISOString()} UTC; arrives ${fx7.arrivalTime.toISOString()} UTC (${tz('HND')}) |`,
     `| EMPTY | CAI → JFK on ${dPlus(5)}: no flights |`,
-    `| BON-CHG | F12 is the alternative for FB1/FB3 (CAI → DXB, economy, ${dPlus(6)}) |`,
+    `| BON-CHG | F12 is the alternative for FB1/FB3 (CAI → ${OTHER_AIRPORT}, economy, ${dPlus(6)}) |`,
     `| H1 / H2 / H4 | ${manifest.ids.H1} / ${manifest.ids.H2} / ${manifest.ids.H4} (${secondCityName}) |`,
     ...Object.entries(manifest.rooms).map(([k, id]) => `| ${k} | ${id} |`),
     ...Object.entries(manifest.ids).filter(([k]) => /^(FB|HB|P|C|I)\d|^I3c$/.test(k)).map(([k, id]) => `| ${k} | ${id} |`),
@@ -585,7 +609,204 @@ async function seed() {
   console.log(`\nEvaluation seed complete for D = ${dPlus(0)}. Report: evaluation/seed-report.md · accounts: evaluation/credentials.md`);
 }
 
+// ---------------------------------------------------------------- verify (read-only)
+// Checks every Seed List row against the database (and Stripe, read-only). Writes nothing.
+async function verify() {
+  const manifest = await manifestCol.findOne({ _id: 'manifest' });
+  if (!manifest) throw new Error('No evaluation seed found in ' + dbName);
+  const Dm = new Date(manifest.date + 'T00:00:00Z').getTime();
+  const dp = (n) => new Date(Dm + n * DAY_MS).toISOString().slice(0, 10);
+  const ids = manifest.ids;
+  const rows = [];
+  const check = (row, ok, detail, warnOnly = false) => rows.push({ row, status: ok ? 'OK' : warnOnly ? 'RE-APPLY' : 'FAIL', detail });
+  const col = (n) => db.collection(n);
+  const one = (n, id) => col(n).findOne({ _id: oid(id) });
+  const users = Object.fromEntries(await Promise.all(Object.entries(manifest.accounts).map(async ([k, e]) => [k, await col('users').findOne({ email: e })])));
+  const uid = (k) => String(users[k]?._id);
+  const airports = Object.fromEntries((await col('airports').find({}).toArray()).map((a) => [String(a._id), a]));
+  const code = (id) => airports[String(id)]?.code;
+  const localDate = (f, field = 'departureTime') => new Intl.DateTimeFormat('en-CA', { timeZone: airports[String(f.originAirportId)].timeZone }).format(f[field]);
+  const cabin = (f, c) => f.cabins.find((x) => x.class === c);
+  const stripeOk = /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? '');
+
+  // REF / CFG
+  const counts = Object.fromEntries(await Promise.all(['countries', 'cities', 'airports', 'attractions', 'currencies'].map(async (c) => [c, await col(c).countDocuments()])));
+  check('REF', counts.countries === 8 && counts.cities === 9 && counts.airports === 9 && counts.attractions === 8 && Object.values(airports).some((a) => a.code === 'LXR' && a.cityId === 'luxor') && Object.values(airports).every((a) => a.timeZone), JSON.stringify(counts));
+  check('CFG', stripeOk && !!process.env.STRIPE_WEBHOOK_SECRET, 'Stripe test key and webhook secret in backend/.env; platform currency EGP');
+
+  // Accounts
+  const admin = await col('users').findOne({ email: process.env.ADMIN_EMAIL?.toLowerCase() });
+  check('A1', admin?.role === 'admin' && admin?.status === 'active', process.env.ADMIN_EMAIL);
+  const upcoming = async (k) => (await col('flightbookings').countDocuments({ userId: users[k]._id, status: 'confirmed' })) + (await col('hotelbookings').countDocuments({ ownerId: users[k]._id, status: 'confirmed', checkIn: { $gte: new Date() } }));
+  check('U1', users.U1?.status === 'active' && users.U1.preferredCurrency === 'EGP', `active, EGP, ${await upcoming('U1')} upcoming confirmed bookings`);
+  check('U2', users.U2?.status === 'active', 'active');
+  check('U3', users.U3?.status === 'suspended', users.U3?.status);
+  check('U4', users.U4?.lockUntil > new Date(), users.U4?.lockUntil ? `locked until ${users.U4.lockUntil.toISOString()}` : 'not locked', true);
+  check('U5', users.U5?.status === 'active' && (await upcoming('U5')) === 0, `active, ${await upcoming('U5')} upcoming bookings`);
+  for (const k of ['U6', 'U7']) check(k, users[k]?.status === 'active', users[k]?.status);
+  for (const [k, field, provider] of [['M1', 'assignedAirline', 'AL1'], ['M2', 'assignedAirline', 'AL2'], ['M3', 'assignedHotel', 'H1'], ['M4', 'assignedHotel', 'H2'], ['M5', 'assignedAirline', 'AL4']]) {
+    check(k, String(users[k]?.[field]) === ids[provider] && users[k]?.status === 'active' && !users[k]?.mustChangePassword, `${users[k]?.role} -> ${provider}`);
+  }
+  const unused = await col('users').countDocuments({ email: { $in: [`new-moderator@${DOMAIN}`, `new-traveler@${DOMAIN}`] } });
+  check('NEW-MOD', unused === 0, unused ? 'new-moderator/new-traveler email already used: run wipe or delete it' : 'emails unused');
+  const nUsers = await col('users').countDocuments();
+  check('ACC-LIST', nUsers >= 11, `${nUsers} accounts`);
+  const idle = users.U2?.sessionId && users.U2?.lastActivityAt < new Date(Date.now() - 30 * 60000);
+  check('S1', !!idle, idle ? `U2 idle since ${users.U2.lastActivityAt.toISOString()}` : 'U2 has no idle session', true);
+
+  // Airlines
+  const al = Object.fromEntries(await Promise.all(['AL1', 'AL2', 'AL4'].map(async (k) => [k, await one('airlines', ids[k])])));
+  const tiers = (a) => (a?.cancellationPolicy?.rules ?? []).map((r) => `${r.hoursBeforeDeparture / 24}d=${r.refundPercentage}%`).join(' ');
+  check('AL1', al.AL1?.isActive && !!al.AL1.logo && tiers(al.AL1) === '7d=100% 3d=50% 1d=20%' && al.AL1.baggagePolicy?.extraBagPrice === 200 && al.AL1.baggagePolicy?.maxExtraBagsPerPassenger === 2, `${al.AL1?.name}: ${tiers(al.AL1)}, extra bag ${al.AL1?.baggagePolicy?.extraBagPrice}, max ${al.AL1?.baggagePolicy?.maxExtraBagsPerPassenger}`);
+  check('AL2', !!al.AL2?.isActive, al.AL2?.name);
+  check('AL4', !!al.AL4?.isActive, al.AL4?.name);
+  const live = await col('airlines').countDocuments({ name: { $in: manifest.liveProviderNames } }) + await col('hotels').countDocuments({ name: { $in: manifest.liveProviderNames } });
+  check('AL3 / H3', live === 0, live ? 'live provider names already used' : 'names unused');
+
+  // Flights
+  const F = Object.fromEntries(await Promise.all(Object.entries(manifest.flights).map(async ([k, id]) => [k, await one('flights', id)])));
+  const route = (f) => `${code(f.originAirportId)}->${code(f.destinationAirportId)} ${localDate(f)} ${f.status}`;
+  const e1 = cabin(F.F1, 'economy');
+  check('F1', String(F.F1.airlineId) === ids.AL1 && code(F.F1.originAirportId) === 'CAI' && localDate(F.F1) === dp(5) && e1.price === 1000 && e1.freeBaggageCount === 1 && e1.maxWeightKgPerBag === 23 && cabin(F.F1, 'business')?.price === 2000 && e1.availableSeats >= 10, `${route(F.F1)}, economy ${e1.price} (${e1.availableSeats} free), business ${cabin(F.F1, 'business')?.price}`);
+  check('F2', code(F.F2.destinationAirportId) === 'CAI' && code(F.F2.originAirportId) === code(F.F1.destinationAirportId) && localDate(F.F2) === dp(9) && cabin(F.F2, 'economy').price === 1000 && cabin(F.F2, 'business')?.price === 2000, route(F.F2));
+  check('F3', F.F3.status === 'scheduled' && cabin(F.F3, 'economy').availableSeats === 1, `${route(F.F3)}, ${cabin(F.F3, 'economy').availableSeats} economy seat`);
+  check('F4', localDate(F.F4) === dp(5) && code(F.F4.destinationAirportId) !== code(F.F1.destinationAirportId), route(F.F4));
+  check('F5', F.F5.status === 'scheduled' && F.F5.departureTime > new Date(), route(F.F5));
+  check('F6', F.F6.status === 'departed' && F.F6.departureTime < new Date(), route(F.F6));
+  const z = [airports[String(F.F7.originAirportId)].timeZone, airports[String(F.F7.destinationAirportId)].timeZone];
+  check('F7', z[0] !== z[1] && F.F7.departureTime > new Date(), `${route(F.F7)} ${z.join(' -> ')}; UTC ${F.F7.departureTime.toISOString()} -> ${F.F7.arrivalTime.toISOString()}`);
+  check('F8', String(F.F8.airlineId) === ids.AL2, route(F.F8));
+  check('F9', String(F.F9.airlineId) === ids.AL4 && F.F9.status === 'scheduled', route(F.F9));
+  check('F10 / F11', code(F.F10.destinationAirportId) === 'CAI' && code(F.F10.originAirportId) !== 'CAI' && localDate(F.F10) === dp(5) && code(F.F11.originAirportId) === 'CAI' && code(F.F11.destinationAirportId) === code(F.F10.originAirportId) && localDate(F.F11) === dp(8), `${route(F.F10)} / ${route(F.F11)}`);
+  const emptyCount = await col('flights').countDocuments({ originAirportId: Object.values(airports).find((a) => a.code === 'CAI')._id, destinationAirportId: Object.values(airports).find((a) => a.code === 'JFK')._id, departureLocalDate: dp(5) });
+  check('EMPTY', emptyCount === 0, `CAI -> JFK on ${dp(5)}: ${emptyCount} flights`);
+
+  // Payments helper: real Stripe test PaymentIntent behind every Confirmed booking
+  const intent = async (booking) => {
+    const p = booking?.paymentId && (await one('payments', booking.paymentId));
+    if (!p?.providerPaymentIntentId?.startsWith('pi_')) return { ok: false, text: 'no PaymentIntent' };
+    if (!stripeOk) return { ok: p.status === 'succeeded', text: `${p.providerPaymentIntentId} (db ${p.status})` };
+    const pi = await stripe('/v1/payment_intents/' + p.providerPaymentIntentId);
+    return { ok: pi.status === 'succeeded' && pi.livemode === false && pi.amount === Math.round(p.amount * 100) && pi.currency === 'egp', status: pi.status, text: `${pi.id} ${pi.status} ${pi.amount / 100} ${pi.currency.toUpperCase()}` };
+  };
+  const fb = Object.fromEntries(await Promise.all(['FB1', 'FB2', 'FB3', 'FB4', 'FB5', 'FB6', 'FB7'].map(async (k) => [k, await one('flightbookings', ids[k])])));
+  const fbCheck = async (k, owner, flight, status, extra = true, extraText = '') => {
+    const b = fb[k];
+    const pay = status === 'confirmed' ? await intent(b) : { ok: true, text: '' };
+    check(k, String(b?.userId) === uid(owner) && String(b?.legs[0].flightId) === manifest.flights[flight] && b?.status === status && pay.ok && extra, `${owner} ${flight} ${b?.status} total ${b?.totalPrice} ${b?.currency} ${pay.text} ${extraText}`.trim());
+  };
+  await fbCheck('FB1', 'U1', 'F4', 'confirmed');
+  await fbCheck('FB2', 'U1', 'F1', 'cancelled');
+  await fbCheck('FB3', 'U2', 'F4', 'confirmed', fb.FB3?.totalPrice === 1000 && fb.FB3.passengers.length === 1 && fb.FB3.legs.length === 1);
+  await fbCheck('FB4', 'U6', 'F9', 'confirmed');
+  await fbCheck('FB5', 'U2', 'F5', 'confirmed');
+  await fbCheck('FB6', 'U1', 'F6', fb.FB6?.status === 'completed' ? 'completed' : 'confirmed', F.F6.status === 'departed', '(flight departed)');
+  const pi7 = fb.FB7?.paymentId && stripeOk ? await stripe('/v1/payment_intents/' + (await one('payments', fb.FB7.paymentId)).providerPaymentIntentId) : null;
+  await fbCheck('FB7', 'U2', 'F12', 'expired', !stripeOk || pi7?.status === 'canceled', `PaymentIntent ${pi7?.status ?? '?'}`);
+  const hold = await col('flightbookings').findOne({ 'legs.flightId': oid(manifest.flights.F5), status: 'held', holdExpiresAt: { $gt: new Date() } });
+  check('HOLD-F5', !!hold, hold ? `hold ${hold._id} expires ${hold.holdExpiresAt.toISOString()}` : 'no live hold on F5', true);
+
+  // Hotels
+  const H = Object.fromEntries(await Promise.all(['H1', 'H2', 'H4'].map(async (k) => [k, await one('hotels', ids[k])])));
+  const htiers = (h) => (h?.policies?.cancellationRules ?? []).map((r) => `${r.hoursBeforeCheckIn / 24}d=${r.refundPercentage}%`).join(' ');
+  const reviewsH1 = await col('reviews').find({ hotelId: H.H1._id }).toArray();
+  check('H1', H.H1.cityId === 'cairo' && String(users.M3.assignedHotel) === ids.H1 && H.H1.images.length >= 3 && H.H1.amenities.length > 0 && H.H1.starRating && H.H1.checkInTime === '14:00' && H.H1.checkOutTime === '12:00' && htiers(H.H1) === '7d=100% 3d=50% 1d=20%', `${H.H1.name}, ${H.H1.images.length} photos, ${H.H1.starRating}*, ${htiers(H.H1)}`);
+  const h2Rooms = await col('rooms').find({ hotelId: H.H2._id }).toArray();
+  check('H2', H.H2.cityId === 'cairo' && (await col('reviews').countDocuments({ hotelId: H.H2._id })) === 0 && h2Rooms.length >= 2 && h2Rooms.every((r) => r.capacity === 2 && r.pricePerNight === 800), `${H.H2.name}, ${h2Rooms.length} rooms at 800, no reviews`);
+  const SECOND = H.H4.cityId;
+  check('H4', SECOND !== 'cairo' && (await col('rooms').countDocuments({ hotelId: H.H4._id })) > 0, `${H.H4.name} (${SECOND})${SECOND === 'luxor' ? '' : '; stands in for Luxor, which is not in the official datasets'}`);
+  const roomsById = manifest.rooms;
+  const room = async (k) => one('rooms', roomsById[k]);
+  const overlaps = async (k, from, to) => col('hotelbookings').countDocuments({ 'rooms.roomId': oid(roomsById[k]), status: { $in: ['held', 'confirmed'] }, checkIn: { $lt: new Date(to + 'T00:00:00Z') }, checkOut: { $gt: new Date(from + 'T00:00:00Z') } });
+  for (const [k, price] of [['R1', 1000], ['R2', 1500], ['R3', 1200]]) {
+    const r = await room(k); const busy = await overlaps(k, dp(5), dp(8));
+    check(k, r.capacity === 2 && r.pricePerNight === price && busy === 0, `${r.roomName} ${r.pricePerNight}/night, ${busy} bookings D+5..D+8`);
+  }
+  const hb = Object.fromEntries(await Promise.all(['HB1', 'HB2', 'HB3', 'HB4', 'HB5', 'HB6'].map(async (k) => [k, await one('hotelbookings', ids[k])])));
+  const hbText = (b) => `${b?.status} ${b?.checkIn?.toISOString().slice(0, 10)}..${b?.checkOut?.toISOString().slice(0, 10)} total ${b?.quotedTotal}`;
+  const inRoom = (b, k) => b?.rooms.some((r) => String(r.roomId) === roomsById[k]);
+  check('R4', (await room('R4')).capacity === 2 && inRoom(hb.HB5, 'R4'), 'HB5 on R4');
+  const blocked = await col('roomavailabilities').countDocuments({ roomId: oid(roomsById.R5), isBlocked: true, date: { $gte: new Date(dp(5) + 'T00:00:00Z'), $lte: new Date(dp(8) + 'T00:00:00Z') } });
+  check('R5', blocked >= 3, `${blocked} blocked days in D+5..D+8`);
+  const r6Bookings = await col('hotelbookings').countDocuments({ 'rooms.roomId': oid(roomsById.R6) });
+  check('R6', (await room('R6')).pricePerNight === 2000 && r6Bookings === 0, `${r6Bookings} reservations (deletable)`);
+  check('R7', (await room('R7')).pricePerNight === 2000 && inRoom(hb.HB1, 'R7'), 'past reservation HB1');
+  check('R8', (await room('R8')).pricePerNight === 900 && inRoom(hb.HB4, 'R8'), 'reserved by HB4');
+  const hbCheck = async (k, owner, status, extra, room) => {
+    const b = hb[k]; const pay = status === 'confirmed' ? await intent(b) : { ok: true, text: '' };
+    check(k, String(b?.ownerId) === uid(owner) && b?.status === status && (!room || inRoom(b, room)) && pay.ok && extra, `${owner} ${hbText(b)} ${pay.text}`.trim());
+  };
+  const h1Review = (b) => reviewsH1.some((r) => String(r.bookingId) === String(b?._id));
+  await hbCheck('HB1', 'U1', 'completed', hb.HB1?.checkOut.getTime() < Dm && !h1Review(hb.HB1), 'R7');
+  await hbCheck('HB2', 'U1', 'confirmed', hb.HB2?.checkIn.toISOString().slice(0, 10) === dp(20) && hb.HB2.checkOut.toISOString().slice(0, 10) === dp(22), 'R1');
+  await hbCheck('HB3', 'U7', 'expired', true);
+  await hbCheck('HB4', 'U2', 'confirmed', hb.HB4?.quotedTotal === 900 && hb.HB4.checkIn.toISOString().slice(0, 10) === dp(5) && hb.HB4.checkOut.toISOString().slice(0, 10) === dp(6), 'R8');
+  await hbCheck('HB5', 'U2', 'confirmed', hb.HB5?.checkIn.toISOString().slice(0, 10) === dp(6) && hb.HB5.checkOut.toISOString().slice(0, 10) === dp(7), 'R4');
+  await hbCheck('HB6', 'U1', 'cancelled', true);
+  const reviewers = new Set(reviewsH1.map((r) => String(r.authorId)));
+  check('RV1', reviewsH1.length >= 11 && reviewers.size >= 11 && reviewers.has(uid('U5')), `${reviewsH1.length} reviews on H1 by ${reviewers.size} users, U5 included: ${reviewers.has(uid('U5'))}`);
+  const refunds = await col('refunds').find({ status: 'succeeded', providerRefundId: /^re_/ }).toArray();
+  check('STR', refunds.length >= 1, `${refunds.length} earlier Stripe test refunds (${refunds.map((r) => r.providerRefundId).slice(0, 3).join(', ')})`);
+
+  // Itineraries
+  const it = Object.fromEntries(await Promise.all(['I1', 'I2', 'I3', 'I3c', 'I4', 'I5', 'I6', 'I7'].map(async (k) => [k, await one('itineraries', ids[k])])));
+  const sumIt = (i) => { const out = {}; const add = (c, a) => { out[c] = (out[c] ?? 0) + Number(String(a?.$numberDecimal ?? a)); };
+    for (const d of i.days) for (const b of d.budgets ?? []) add(b.currency, b.amount);
+    for (const t of i.transportCosts ?? []) add(t.currency, t.amount);
+    return out; };
+  check('I1', String(it.I1.ownerId) === uid('U1') && it.I1.visibility === 'private' && it.I1.startDate === dp(5) && it.I1.days.map((d) => d.cityId).join() === `cairo,cairo,${SECOND},${SECOND}` && it.I1.days.every((d) => d.notes && d.activities.length), `${it.I1.title}: ${it.I1.days.map((d) => d.cityId).join(', ')}`);
+  check('I2', String(it.I2.ownerId) === uid('U1') && it.I2.visibility === 'public' && /nile/i.test(it.I2.title) && it.I2.days.length === 5 && it.I2.days.some((d) => d.activities.some((a) => a.images?.length)) && (it.I2.transportCosts ?? []).length > 0, `${it.I2.title}, ${it.I2.days.length} days`);
+  check('I3 / I3c', it.I3.days.length === 60 && it.I3.visibility === 'public' && String(it.I3c.ownerId) === uid('U2') && String(it.I3c.clonedFrom) === ids.I3, `${it.I3.days.length} days; clone by U2`);
+  const s4 = sumIt(it.I4);
+  check('I4', it.I4.visibility === 'private' && Object.keys(s4).join() === 'EGP' && s4.EGP === 4500, `total ${JSON.stringify(s4)}`);
+  const s5 = sumIt(it.I5);
+  check('I5', s5.EGP === 1000 && s5.USD === 50, JSON.stringify(s5));
+  check('I6 / I7', String(it.I6.ownerId) === uid('U5') && it.I6.visibility === 'public' && String(it.I7.ownerId) === uid('U2') && it.I7.visibility === 'public', 'I6 U5 public, I7 U2 public');
+  const fx = await col('exchangeratecache').findOne({ base: 'USD' });
+  const fxToday = fx?.fetchedAt >= new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
+  check('FX1', !!fx?.rates?.EGP && fxToday, fx ? `rate date ${fx.rateDate.toISOString()}, fetched ${fx.fetchedAt.toISOString()}` : 'no cached rates', true);
+  check('FXF', true, 'FXRATES_API_URL=http://127.0.0.1:9/latest in backend/.env, then restart');
+
+  // Blog
+  const posts = Object.fromEntries(await Promise.all(Object.keys(ids).filter((k) => /^P\d+$/.test(k)).map(async (k) => [k, await one('posts', ids[k])])));
+  const likes = async (p) => col('likes').countDocuments({ postId: p._id });
+  const comments = async (p) => col('comments').countDocuments({ postId: p._id });
+  check('P1', posts.P1.status === 'draft' && posts.P1.tags.length === 2 && posts.P1.images.length === 1 && String(posts.P1.authorId) === uid('U1'), `draft, tags ${posts.P1.tags}, ${posts.P1.images.length} image`);
+  const c1 = await one('comments', ids.C1); const l1 = await col('likes').findOne({ postId: posts.P2._id, userId: users.U2._id });
+  check('P2', posts.P2.status === 'published' && posts.P2.tags.join() === 'egypt,nile' && posts.P2.images.length === 2, `published, tags ${posts.P2.tags}, ${posts.P2.images.length} images`);
+  check('C1 / L1', String(c1?.authorId) === uid('U2') && String(c1?.postId) === ids.P2 && !!l1, 'U2 comment and like on P2');
+  check('P3', posts.P3.status === 'published' && String(posts.P3.authorId) === uid('U2'), 'U2 published');
+  const set = []; for (let i = 4; i <= 14; i++) { const p = posts['P' + i]; set.push({ k: 'P' + i, author: String(p.authorId), ok: p.status === 'published' && /luxor/i.test(p.title + p.content) && p.tags.includes('luxor'), score: (await likes(p)) + (await comments(p)), at: p.publishedAt ?? p.createdAt }); }
+  const scores = set.map((s) => s.score);
+  const distinct = new Set(scores.slice(0, 9)).size === 9 && !scores.slice(0, 9).includes(scores[9]);
+  check('P4-P14', set.every((s) => s.ok) && new Set(set.map((s) => s.author)).size === 11 && distinct && scores[9] === scores[10] && +set[9].at !== +set[10].at, `scores ${set.map((s) => `${s.k}=${s.score}`).join(' ')}`);
+  const c2 = await one('comments', ids.C2); const c3 = await one('comments', ids.C3);
+  const reports = await col('reports').find({ status: 'pending' }).toArray();
+  const rep = (type, target) => reports.find((r) => r.targetType === type && String(r.targetId) === String(target));
+  const rv = reviewsH1.find((r) => rep('review', r._id));
+  const reps = [rep('post', ids.P5), rep('comment', ids.C2), rv && rep('review', rv._id), rep('itinerary', ids.I7)];
+  check('REP1-REP4', reps.every(Boolean) && new Set(reps.map((r) => String(r.reporterId))).size === 4 && String(c2?.postId) === ids.P2, reps.map((r, i) => `${['P5', 'C2', 'review', 'I7'][i]}:${r ? 'open' : 'missing'}`).join(' '));
+  check('MOD1', !reports.some((r) => [ids.P6, ids.C3].includes(String(r.targetId))) && posts.P6.status === 'published' && !c3?.isHidden, 'P6 and C3 not reported');
+  const u5Comment = await col('comments').countDocuments({ postId: posts.P2._id, authorId: users.U5._id });
+  check('U5 items', posts.P15.status === 'published' && String(posts.P15.authorId) === uid('U5') && u5Comment > 0 && reviewers.has(uid('U5')), 'P15, I6, comment on P2, review in RV1');
+  check('U6 items', (await col('posts').countDocuments({ authorId: users.U6._id, status: 'published' })) > 0 && fb.FB4.status === 'confirmed', 'FB4 and published posts');
+  const logs = await col('auditlogs').countDocuments();
+  check('LOG1', logs >= 3, `${logs} audit-log entries`);
+  const notes = await col('notifications').find({ userId: users.U1._id, isRead: false }).toArray();
+  const types = new Set(notes.map((n) => n.type));
+  check('NOT1', types.has('booking_confirmed') && (types.has('booking_cancelled') || types.has('refund_processed')) && types.has('flight_changed'), `${notes.length} unread: ${[...types].join(', ')}`);
+  check('BON-CHG', manifest.flights.F12 && F.F12.status === 'scheduled' && code(F.F12.destinationAirportId) === code(F.F4.destinationAirportId), `F12 ${route(F.F12)} alternative for FB1/FB3`);
+
+  const width = Math.max(...rows.map((r) => r.row.length));
+  for (const r of rows) console.log(`${r.status.padEnd(8)} ${r.row.padEnd(width)}  ${r.detail}`);
+  const fails = rows.filter((r) => r.status === 'FAIL');
+  const reapply = rows.filter((r) => r.status === 'RE-APPLY');
+  console.log(`\n${rows.length - fails.length - reapply.length} OK, ${reapply.length} to re-apply right before the slot (npm run eval:reapply), ${fails.length} FAIL`);
+  if (fails.length) process.exitCode = 1;
+}
+
 try {
+  if (command === 'verify') await verify();
   if (command === 'wipe') await wipe();
   if (command === 'reset') { await wipe(); await seed(); }
   if (command === 'seed') await seed();

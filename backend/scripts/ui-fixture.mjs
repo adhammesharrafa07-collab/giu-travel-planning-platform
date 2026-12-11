@@ -99,7 +99,7 @@ const second = `ui-second-${run}@e2e.test`;
 await new Client().call('POST', '/auth/register', { name: 'Karim Second', email: second, password, acceptedTerms: true });
 
 const state = {
-  run, password, site: 'http://localhost:3000',
+  run, password, site: process.env.E2E_SITE ?? 'http://localhost:3000',
   admin: { email: process.env.ADMIN_EMAIL },
   traveler: { email: travelerEmail }, second: { email: second },
   airlineMod: { email: users.airline_moderator.email }, hotelMod: { email: users.hotel_moderator.email },

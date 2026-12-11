@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { chromium } from 'playwright-core';
 import mongoose from 'mongoose';
+// Optional public resolvers for Atlas SRV lookups (same as the backend's MONGODB_DNS_SERVERS).
+{ const dns = process.env.MONGODB_DNS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean); if (dns?.length) (await import('node:dns')).setServers(dns); }
 
 const SITE = process.env.E2E_SITE ?? 'http://localhost:3000';
 const API = (process.env.E2E_API ?? 'http://localhost:3001') + '/api';
@@ -71,8 +73,13 @@ async function uiLogin(page, email, pass, expectPath) {
 
 // ---------- API setup (admin + moderators + inventory) ----------
 const admin = await api('POST', '/auth/login', { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD });
-const letters = () => Array.from({ length: 2 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
-const airline = (await api('POST', '/airlines', { name: 'Browser Air ' + run, code: letters() }, admin.cookie)).data;
+const letters = () => Array.from({ length: 3 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
+// Random codes can collide with earlier runs' airlines in the shared test database: retry on 409.
+let airline;
+for (let attempt = 0; !airline; attempt++) {
+  try { airline = (await api('POST', '/airlines', { name: 'Browser Air ' + run, code: letters() }, admin.cookie)).data; }
+  catch (e) { if (attempt > 5 || !String(e.message).includes('409')) throw e; }
+}
 const hotel = (await api('POST', '/hotels', { name: 'Browser Inn ' + run, description: 'Browser test hotel', cityId: 'dubai', address: '1 Creek Rd', starRating: 4, checkInTime: '15:00', checkOutTime: '12:00' }, admin.cookie)).data;
 const mods = {};
 for (const [role, key, id] of [['airline_moderator', 'assignedAirline', airline._id], ['hotel_moderator', 'assignedHotel', hotel._id]]) {

@@ -28,7 +28,9 @@
     "eval:seed": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs seed",
     "eval:reset": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs reset",
     "eval:reapply": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs reapply",
-    "eval:wipe": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs wipe"
+    "eval:wipe": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs wipe",
+    "eval:verify": "node --use-system-ca --env-file=.env scripts/evaluation-seed.mjs verify",
+    "eval:dryrun": "node --use-system-ca --env-file=.env scripts/evaluation-dryrun.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

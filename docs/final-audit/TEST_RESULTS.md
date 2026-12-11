@@ -63,3 +63,28 @@ ACC-18 seeded admin; ACC-01 registration; ACC-04/19 cookies; ACC-09/08 profile a
 
 - `backend/scripts/live-browser.mjs` (older smoke script that expects a frontend on :3011) was not run; `browser-e2e.mjs` covers the same flows on :3000.
 - No load, penetration or cross-browser (Firefox/Safari) testing.
+
+## Third pass (2026-12-11, 22:00–23:45): Luxor reference data, evaluation rehearsal, regression
+
+Rehearsal stack: backend `dist/main.js` on :3201 and the production frontend (`next start`, built with `NEXT_DIST_DIR=.next-rehearsal`) on :3200, both on the isolated Atlas database `giu_travel_audit`; Stripe test mode; live FXRatesAPI. The shared `giu_travel` database was not written.
+
+| Check | Result |
+| --- | --- |
+| Reference data `npm run seed:check` and import | 8 countries, **9 cities, 9 airports** (Luxor / LXR from the updated Mock Data workbook), 8 attractions, 7 currencies; LXR stored with city `luxor` |
+| Backend type check, lint (oxlint) | Pass |
+| Backend unit tests | **165 / 165** (new: session-check database failure answers 503) |
+| Backend e2e smoke | 1 / 1 |
+| Isolated HTTP suite (member8) | **32 / 32** (fixture fixed for LXR's "Luxor" city reference) |
+| Frontend type check, lint, production build | Pass; ISR ● `/authors/[id]`, `/community/[id]`, `/itineraries/explore/[id]`; dynamic ƒ search, bookings, dashboards; static ○ auth pages |
+| Evaluation seed `eval:reset --date 2026-12-14` | Completed three times (~8 min each); `eval:reset` restores the Seed List after a dry run |
+| `eval:reapply` | U4 locked (15 min), HOLD-F5 (U7, 10 min), S1 (U2 idle 31 min), FX1 cached through T01 |
+| `eval:verify` (read-only; also queries Stripe) | **80 / 80 rows OK**: F1 CAI→LXR 2026-12-19 (Economy 1,000 / Business 2,000), F2 LXR→CAI 2026-12-23, H4 Karnak View Hotel (luxor), I1 Cairo, Cairo, Luxor, Luxor; every Confirmed booking backed by a succeeded test PaymentIntent in EGP; FB7/HB3 PaymentIntents cancelled |
+| Evaluation dry run `eval:dryrun` (28 evaluator scenarios, real Stripe payments and refunds) | **27 / 28** on the last full run; the one failure was the script expecting U2 to be notified about F4 after its own FLT-S07 step had cancelled U2's FB3 (fixed in the script). Refund scenarios use the tier for the actual run date: on 11 Dec FB3/HB4 are 8 days out (100%); on D they are 5 days out, giving the Seed List's 500 and 450 |
+| Real-service API E2E `real-e2e.mjs` | **39 / 39** (run `36b4c28b`; airport count updated to 9 with LXR) |
+| Browser, by hand (built-in browser, U1 on the rehearsal site) | Sign-in with `returnTo`; I1 shows the Cairo and Luxor groups; "Find hotels in Luxor" defaults to 21–23 Dec and lists Karnak View Hotel; "Find flights to Cairo" from DXB round trip lists SW110 (19 Dec) and SW111 (22 Dec); flight search CAI⇄LXR lists LO101/LO102 with Seed List fares and Africa/Cairo local times |
+| Hotel search performance (found in this pass) | `GET /hotels/search` for 17 Cairo hotels took **28.9 s** on Atlas (sequential queries per room), so `/hotels` timed out in Chrome. After batching: **0.72 s**, same 17 results; real-e2e confirms blocked and booked rooms are still excluded (test hotel lowest price 80) |
+| Browser E2E `browser-e2e.mjs` | **8 / 8** after the search fix (run `93f63a`; before it, `/hotels` timed out) |
+| UI flows in Chrome `ui-flows.mjs` (35) | **28 / 35** after the search fix (the hotel search, favourites and itinerary hotel flows that failed before now pass). Open: **FLT-28 seat choice → FLT-27 change → FLT-26 cancel** (FLT-27 and FLT-26 use FLT-28's booking) failed in all three runs tonight; they passed 35/35 in the second pass, and this pass changed only the error type for a lost last seat (400 → 409) in the flight code. Needs a re-check on a clean database. ITN-27 needs a confirmed hotel booking from earlier flows. ADM-07/08 failed on duplicate fixture provider names left by tonight's repeated runs (strict locator). BLG-05/06/07 and GEN-10 ran while real-e2e signed in as the same admin in parallel (one session per account), so those results are not conclusive |
+| Page crawl `ui-crawl.mjs` | Every page that was crawled loaded with its heading and no console or API errors (admin, airline and hotel moderator dashboards and account pages listed) |
+
+Lesson for reruns: run the suites **one at a time**. They share the seeded admin account, and a sign-in elsewhere ends the earlier session.

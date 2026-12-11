@@ -193,7 +193,9 @@ export class FlightsService implements OnModuleInit, OnModuleDestroy {
       .exec();
 
     if (!flight) {
-      throw new BadRequestException(
+      // Another booking took the last seats (or the flight stopped being bookable) since the search:
+      // a conflict with the current state, like a taken hotel room.
+      throw new ConflictException(
         'Flight is unavailable or does not have enough seats',
       );
     }
