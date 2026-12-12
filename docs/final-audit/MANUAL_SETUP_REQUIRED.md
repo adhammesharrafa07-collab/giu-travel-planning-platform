@@ -35,7 +35,7 @@ stripe login
 ```
 
 ```powershell
-stripe listen --forward-to localhost:3001/api/payments/webhook
+stripe listen --events payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.updated --forward-to localhost:3001/api/payments/webhook
 ```
 
 Put the printed `whsec_…` into `STRIPE_WEBHOOK_SECRET`, restart the backend, pay with card `4242 4242 4242 4242`, and check that the booking turns Confirmed. This is the one payment step the audit could not verify (it used a signed replay). If you deploy, add a webhook endpoint in the Stripe Dashboard for `payment_intent.succeeded`, `payment_intent.payment_failed` and the refund events, and use that endpoint's secret instead.
