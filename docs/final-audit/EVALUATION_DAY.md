@@ -42,7 +42,7 @@ The restricted test key in `backend/.env` cannot open a Stripe CLI session. Do o
 Then, during the evaluation, keep this running in its own terminal:
 
 ```powershell
-stripe listen --forward-to localhost:3001/api/payments/webhook
+stripe listen --events payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.updated --forward-to localhost:3001/api/payments/webhook
 ```
 
 If the `whsec_…` it prints differs from `STRIPE_WEBHOOK_SECRET` in `backend/.env`, put the new value there and restart the backend. The secret stays the same for the same machine and account, so this only happens once.

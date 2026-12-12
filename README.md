@@ -32,7 +32,7 @@ For a production-like run use `npm run build` then `npm run start:prod` (backend
 Bookings become Confirmed only after a **signed** Stripe webhook (`payment_intent.succeeded`). Stripe cannot reach `localhost` directly, so run the Stripe CLI while testing payments:
 
     stripe login
-    stripe listen --forward-to localhost:3001/api/payments/webhook
+    stripe listen --events payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.updated --forward-to localhost:3001/api/payments/webhook
 
 Copy the `whsec_…` secret it prints into `STRIPE_WEBHOOK_SECRET` in `backend/.env` and restart the backend. Without it, payments succeed at Stripe but bookings stay "awaiting payment verification" until the hold expires. Use Stripe test cards only (for example 4242 4242 4242 4242, any future expiry, any CVC); live keys are rejected by the backend.
 
