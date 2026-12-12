@@ -404,10 +404,14 @@ await step('flights', 'FLT-28 choose a seat at checkout; seat is reserved and sh
   await page.goto(SITE + '/flights?' + new URLSearchParams({ originAirportId: S.airports.CAI, destinationAirportId: S.airports.DXB, departureDate: day(41), adults: '1', children: '0', infants: '0' }));
   const card = page.locator('article, li, .flight-result').filter({ hasText: S.flights.later.flightNumber }).first();
   await card.getByRole('radio').first().check();
+  // Seats already taken (by this or earlier runs) arrive in a separate request after the options render; choose only after it.
+  const takenSeats = page.waitForResponse((r) => r.url().includes('/flight-bookings/seats/') && r.ok(), { timeout: 30000 });
   await page.getByRole('link', { name: /continue to passengers/i }).click();
   await page.waitForURL(/\/flights\/checkout/);
+  await takenSeats;
   const seatSelect = page.getByLabel(/seat for/i).first();
   await seatSelect.locator('option').nth(1).waitFor({ state: 'attached' });
+  await page.waitForTimeout(300); // let React apply the disabled state
   chosenSeat = await seatSelect.locator('option:not([disabled])').evaluateAll((o) => o.map((x) => x.value).find(Boolean));
   await seatSelect.selectOption(chosenSeat);
   await page.getByLabel(/first name/i).first().fill('Salma');
@@ -499,20 +503,21 @@ await step('admin', 'ADM-05 reset a user password from the dashboard; a temporar
   await page.getByText(/temporary password/i).first().waitFor();
 });
 await step('admin', 'ADM-07/08 create a hotel provider profile and a moderator for it; deactivate and reactivate the provider', async () => {
+  const LOTUS = 'Luxor Lotus ' + S.run + '-' + randomUUID().slice(0, 4); // unique per flows run, so reruns on one fixture do not collide
   const page = await as('admin');
   await page.goto(SITE + '/admin');
   await adminTab(page, /providers/i);
   await page.getByRole('button', { name: /add provider/i }).first().click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/provider type/i).selectOption('hotel');
-  await dlg.getByLabel(/hotel name/i).fill('Luxor Lotus ' + S.run);
+  await dlg.getByLabel(/hotel name/i).fill(LOTUS);
   await dlg.getByLabel(/description/i).fill('A quiet riverside hotel used by the audit flow.');
   await dlg.getByLabel(/seeded city|city/i).first().selectOption({ index: 1 });
   const addr = dlg.getByLabel(/address/i); if (await addr.count()) await addr.fill('Corniche El Nil');
   await dlg.getByRole('button', { name: /create profile/i }).click();
   await dlg.waitFor({ state: 'detached' });
-  await page.getByPlaceholder('Search provider name').fill('Luxor Lotus ' + S.run);
-  const card = page.locator('article.provider-card').filter({ hasText: 'Luxor Lotus ' + S.run }).first();
+  await page.getByPlaceholder('Search provider name').fill(LOTUS);
+  const card = page.locator('article.provider-card').filter({ hasText: LOTUS }).first();
   await card.waitFor();
   await card.getByRole('button', { name: /^deactivate$/i }).click();
   await confirmAlert(page);
@@ -527,9 +532,9 @@ await step('admin', 'ADM-07/08 create a hotel provider profile and a moderator f
   await m.getByLabel(/moderator name/i).fill('Lotus Moderator');
   await m.getByLabel(/email/i).fill('lotus-' + S.run + '@giu-audit.test');
   const assigned = m.getByLabel(/assigned/i);
-  await assigned.locator('option', { hasText: 'Luxor Lotus ' + S.run }).waitFor({ state: 'attached' });
+  await assigned.locator('option', { hasText: LOTUS }).waitFor({ state: 'attached' });
   const opts = await assigned.locator('option').evaluateAll((o) => o.map((x) => [x.value, x.textContent]));
-  await assigned.selectOption(opts.find(([, t]) => t.includes('Luxor Lotus ' + S.run))[0]);
+  await assigned.selectOption(opts.find(([, t]) => t.includes(LOTUS))[0]);
   await m.getByRole('button', { name: /create moderator/i }).click();
   await page.getByText(/moderator created/i).first().waitFor();
   const mod = await db.collection('users').findOne({ email: 'lotus-' + S.run + '@giu-audit.test' });

@@ -95,7 +95,10 @@ await check('GEN-16/17 guest pages are responsive at mobile, tablet and desktop 
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     for (const path of ['/', '/flights', '/hotels', '/community', '/itineraries/explore', '/login', '/register']) {
-      const res = await page.goto(SITE + path, { waitUntil: 'networkidle' });
+      // 'load' is enough to measure layout. Back-to-back navigations with link prefetches can keep
+      // Playwright from ever seeing 'networkidle', even though each prefetch finishes in ~30 ms.
+      const res = await page.goto(SITE + path, { waitUntil: 'load' });
+      await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
       assert.ok(res.status() < 400, path + ' status ' + res.status());
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 1, `${path} overflows by ${overflow}px at ${width}px`);
