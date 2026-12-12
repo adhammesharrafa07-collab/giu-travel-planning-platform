@@ -1,6 +1,6 @@
 # Requirements audit (final)
 
-Audit date: 2026-12-11. Branch: `feature/FLT-01-airlines` (uncommitted working tree on top of `6812e5f`).
+Audit date: 2026-12-11, updated 2026-12-12 (counts recomputed after the third and fourth passes). Branch: `feature/FLT-01-airlines` (uncommitted working tree on top of `6812e5f`).
 Sources: `Final_ SP1_Reviewed_Requirements.xlsx` (Mandatory: 104 IDs, Bonus: 11 IDs) and `software project description (2).pdf` (14 pages). The official Mock Data sheet (8 airports, 8 attractions, 8 cities, 8 countries) matches `backend/data/reference/*.csv` exactly.
 
 ## How statuses were assigned
@@ -22,8 +22,8 @@ Important limits of the evidence:
 
 | | Complete and verified | Implemented but unverified | Partially implemented | Missing | Incorrect | Blocked by external config | Total |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Mandatory | 93 | 11 | 0 | 0 | 0 | 0 | 104 |
-| Bonus | 6 | 2 | 0 | 0 | 0 | 3 | 11 |
+| Mandatory | 97 | 7 | 0 | 0 | 0 | 0 | 104 |
+| Bonus | 8 | 0 | 0 | 0 | 0 | 3 | 11 |
 
 Six criteria were **incorrect or broken at the start of this audit** and were fixed (details in [CHANGES_MADE.md](CHANGES_MADE.md)): ITN-26 (wrong search semantics), HTL-09 (check-in/out times not editable through the policies endpoint), PAY-02 (hotel policy snapshot missing times), GEN-10 (author/admin could not open their own hidden or draft post), HTL-23/GEN-11 (reading a booking did not move it to Completed), HTL-03 (duplicate room name returned HTTP 500). A hydration error on the community pages (GEN-16) was also fixed.
 
@@ -160,8 +160,8 @@ Six criteria were **incorrect or broken at the start of this audit** and were fi
 | ACC-02 | BLOCKED BY EXTERNAL CONFIGURATION | Email verification implemented (`EMAIL_VERIFICATION_ENABLED`, `mail.service.ts`; UT/M8 with mocked mailer). No SMTP test inbox configured |
 | ACC-07 | BLOCKED BY EXTERNAL CONFIGURATION | Password reset link implemented (M8 recovery flow with mocked mailer); needs SMTP |
 | GEN-01-B | BLOCKED BY EXTERNAL CONFIGURATION | Email notifications implemented; needs SMTP |
-| FLT-27 | IMPLEMENTED BUT UNVERIFIED | Passed in the second-pass UI flows (change with fare difference via the Stripe Card Element); failed in the 11 Dec evening runs together with FLT-28 (see TEST_RESULTS, third pass). Re-check on a clean database |
-| FLT-28 | IMPLEMENTED BUT UNVERIFIED | Passed in the second-pass UI flows; failed in the 11 Dec evening runs (see TEST_RESULTS, third pass). Re-check on a clean database |
+| FLT-27 | COMPLETE AND VERIFIED | UI flows 35/35 (12 Dec, clean rerun): change the outbound leg to a later flight and pay the fare difference with the Stripe Card Element. The 11 Dec evening failures came from the FLT-28 test choosing an already-taken seat, now fixed in the test |
+| FLT-28 | COMPLETE AND VERIFIED | UI flows 35/35 (12 Dec): seat chosen at checkout, shown on the booking, and disabled for the next traveler. The 11 Dec failures were the test picking a seat before the taken-seat list loaded (the app correctly refused it) |
 | HTL-26 | COMPLETE AND VERIFIED | E2E moderator reply |
 | ITN-27 | COMPLETE AND VERIFIED | M8 only the owner's confirmed booking can be linked |
 | ITN-28 | COMPLETE AND VERIFIED | E2E PDF export |

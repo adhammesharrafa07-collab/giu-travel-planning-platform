@@ -88,3 +88,27 @@ Rehearsal stack: backend `dist/main.js` on :3201 and the production frontend (`n
 | Page crawl `ui-crawl.mjs` | Every page that was crawled loaded with its heading and no console or API errors (admin, airline and hotel moderator dashboards and account pages listed) |
 
 Lesson for reruns: run the suites **one at a time**. They share the seeded admin account, and a sign-in elsewhere ends the earlier session.
+
+## Fourth pass (2026-12-12): shared database seeded for the evaluation, clean sequential regression
+
+Dependencies were reinstalled with `npm ci` in both apps. The suites ran **one at a time** against the isolated database `giu_travel_audit` (backend :3201, production frontend build :3200), so no two suites shared the admin session.
+
+| Check | Result |
+| --- | --- |
+| Shared database `giu_travel`: `npm run seed` (reference data) | 8 countries, 9 cities, 9 airports (LXR included), 8 attractions, 7 currencies |
+| Shared database `giu_travel`: `eval:reset --date 2026-12-14` | Done. The wipe removed only earlier evaluation data (`@giu-eval.test` accounts and seed-created providers); other team data was not touched |
+| Shared database `giu_travel`: `eval:verify` | **77 OK, 0 FAIL**, and 3 rows to re-apply on the day (U4 lockout, U2 idle session, HOLD-F5; they expire within minutes by design) |
+| Backend unit tests, lint, type check | 165 / 165, clean, clean |
+| Frontend type check, lint | clean, clean |
+| Audit database: evaluation reset + verify | 77 OK, 0 FAIL, 3 to re-apply |
+| Evaluator-scenario dry run `evaluation-dryrun.mjs` | **28 / 28** |
+| Real-service API E2E `real-e2e.mjs` | **39 / 39** (run `5164f792`) |
+| UI flows in Chrome `ui-flows.mjs` | **35 / 35** (FLT-28 → FLT-27 → FLT-26 and ADM-07/08 included) |
+| Browser E2E `browser-e2e.mjs` | **8 / 8** (run `3279f7`) |
+| Page crawl `ui-crawl.mjs` | **44 / 44** pages clean |
+
+What caused last night's open failures (no application bug in any of them):
+- **FLT-28 / 27 / 26**: the test chose the first free seat before the taken-seat list had loaded and picked a seat an earlier run had booked; the backend correctly refused it ("That seat was selected by another booking"). The test now waits for the taken-seat response. FLT-27 and FLT-26 reuse that booking.
+- **ADM-07/08**: reruns on one fixture created providers with the same name; the test name is now unique per run.
+- **Community pages and private SSR pages** in the rehearsal: `frontend/.env.local` sets `BACKEND_API_ORIGIN` to :3001, and the server-side middleware used that value instead of the rehearsal backend. With the frontend built and started with both API variables pointing at the rehearsal backend, everything passed. In the normal setup both point at the same backend.
+- **GEN-16/17**: waiting for `networkidle` across 21 back-to-back navigations occasionally never settled while link prefetches were in flight (each prefetch takes about 30 ms; clicking an itinerary opens it in 0.28 s). The check now waits for `load`, then up to 5 s for idle.

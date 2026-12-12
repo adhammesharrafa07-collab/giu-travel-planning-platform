@@ -61,6 +61,8 @@ If the `whsec_…` it prints differs from `STRIPE_WEBHOOK_SECRET` in `backend/.e
    npm run build; npm run start
    ```
 
+   Both `NEXT_PUBLIC_API_BASE_URL` and `BACKEND_API_ORIGIN` in `frontend/.env.local` must point at the backend you started (`http://localhost:3001/api`). The community, author and private pages are rendered on the server through `BACKEND_API_ORIGIN`; if it points at a backend that is not running, they show "Content unavailable". If `node_modules` is missing in either app, run `npm ci` first.
+
 3. Start `stripe listen` (see above). Open the Stripe test dashboard (Payments, Refunds), MongoDB Atlas Data Explorer (or Compass) on `giu_travel`, Swagger at http://localhost:3001/api/docs and the code editor.
 4. Sign in one browser profile (or a private window) per role: admin (A1), traveler U1, airline moderator M1, hotel moderator M3. Sign U2 in in a separate window for ACC-S06.
 

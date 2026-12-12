@@ -75,3 +75,12 @@ New: `backend/scripts/evaluation-dryrun.mjs` (`npm run eval:dryrun`) plays the e
 | Area | Problem found | Fix | Files |
 | --- | --- | --- | --- |
 | HTL-11, ITN-25, GEN-16 | Hotel search made several sequential database round trips per room (room lookup, blocked nights, booked nights) and one room query per hotel: 28.9 s for 17 Cairo hotels on Atlas, so the UI timed out | One room query for all matching hotels and one `distinct` query each for blocked and booked nights; the same availability rules applied in memory. 0.72 s for the same search and the same results | `backend/src/hotels/hotels.service.ts` |
+
+## Fourth pass (2026-12-12)
+
+| Area | Problem found | Fix | Files |
+| --- | --- | --- | --- |
+| FLT-28 UI flow | The test selected a seat before the taken-seat list loaded, so it could pick an occupied seat | Waits for the `/flight-bookings/seats/:id` response before choosing | `backend/scripts/ui-flows.mjs` |
+| ADM-07/08 UI flow | Reruns on one fixture created duplicate provider names (strict locator failure) | Provider name is unique per run | `backend/scripts/ui-flows.mjs` |
+| GEN-16/17 browser check | `networkidle` sometimes never settled during back-to-back navigations with prefetches | Waits for `load`, then up to 5 s for idle | `backend/scripts/browser-e2e.mjs` |
+| Evaluation data | Shared database still held the older Dubai-substitute seed | `eval:reset --date 2026-12-14` on `giu_travel` with Luxor/LXR; verified 77 OK / 0 FAIL | (database only) |
